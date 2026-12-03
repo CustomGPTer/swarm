@@ -52,7 +52,90 @@ class LogicTest {
         assertEquals("TV", Kind.folder("Show.S02E05.720p", "show.s02e05.mkv"))
         assertEquals("Music", Kind.folder("Album", "01 track.flac"))
         assertEquals("Books", Kind.folder("Book", "book.epub"))
-        assertEquals("Other", Kind.folder("ubuntu", "ubuntu.iso"))
+        assertEquals("Software", Kind.folder("ubuntu", "ubuntu.iso"))
+        assertEquals("Pictures", Kind.folder("Holiday", "a.jpg", listOf("a.jpg" to 3_000_000L, "b.jpg" to 3_000_000L, "readme.txt" to 100L)))
+        assertEquals("Games", Kind.folder("Some Game-FitGirl Repack", "setup-1.bin", listOf("setup.exe" to 4_000_000L, "data-1.bin" to 4_000_000_000L)))
+        assertEquals("Archives", Kind.folder("Stuff", "stuff.rar", listOf("stuff.rar" to 900_000_000L, "stuff.nfo" to 100L)))
+    }
+
+    // ---------------------------------------------------------------- filters (1.5)
+
+    @Test fun categories() {
+        val g = 1024L * 1024 * 1024
+        assertEquals("Video", Kind.category("Anything", listOf("film.mkv" to 2 * g, "cover.jpg" to 90_000L, "film.srt" to 50_000L)))
+        assertEquals("Images", Kind.category("Wallpapers pack", listOf("1.png" to 5_000_000L, "2.png" to 5_000_000L)))
+        assertEquals("Audio", Kind.category("Album 2020", listOf("01.flac" to 30_000_000L, "album.cue" to 2_000L, "cover.jpg" to 1_000_000L)))
+        assertEquals("Books", Kind.category("Novel", listOf("novel.epub" to 400_000L)))
+        assertEquals("Software", Kind.category("Tool", listOf("tool-setup.exe" to 80_000_000L, "readme.txt" to 1_000L)))
+        assertEquals("Games", Kind.category("Game Title [FitGirl Repack]", listOf("setup.exe" to 3_000_000L, "fg-01.bin" to 4 * g)))
+        assertEquals("Games", Kind.category("Pack", listOf("game.nsp" to 6 * g)))
+        assertEquals("Archives", Kind.category("Backup", listOf("backup.part1.rar" to g, "backup.part2.rar" to g)))
+        assertEquals("Other", Kind.category("Data", listOf("data.csv" to 10_000_000L)))
+        // with no file list, the name decides
+        assertEquals("Video", Kind.category("Show.S01E02.1080p.WEB-DL.x264", null))
+        assertEquals("Audio", Kind.category("Artist - Discography (FLAC)", null))
+        assertEquals("Games", Kind.category("Big Game v1.2 DODI Repack", null))
+        assertEquals("Software", Kind.category("ubuntu-24.04-desktop-amd64.iso", null))
+        assertEquals("Images", Kind.category("Nature Wallpapers collection", null))
+        assertEquals("Other", Kind.category("Something", null))
+    }
+
+    @Test fun quality() {
+        assertEquals("4K", Kind.quality("Film.2024.2160p.UHD.BluRay"))
+        assertEquals("1080p", Kind.quality("Film 2024 1080p WEB-DL"))
+        assertEquals("720p", Kind.quality("Show.S01E01.720p.HDTV"))
+        assertEquals("SD", Kind.quality("Old Film DVDRip XviD"))
+        assertEquals("", Kind.quality("Album FLAC"))
+    }
+
+    @Test fun filterMatching() {
+        val now = NOW; val day = 86_400_000L; val g = 1024L * 1024 * 1024
+        val all = Filter()
+        assertTrue(all.isEmpty); assertEquals(0, all.count)
+        assertTrue(all.matches("x", null, "Other", -1, -1, 0, now = now))
+        val video = Filter(type = "Video")
+        assertTrue(video.matches("Film 1080p", null, "Video", g, 5, now - day, now = now))
+        assertFalse(video.matches("Album", null, "Audio", g, 5, now - day, now = now))
+        // size between 500 MB (index 5) and 4 GB (index 8)
+        val size = Filter(minSize = 5, maxSize = 8)
+        assertEquals(1, size.count)
+        assertTrue(size.matches("a", null, "Video", 2 * g, 1, 0, now = now))
+        assertFalse(size.matches("a", null, "Video", 100L * 1024 * 1024, 1, 0, now = now))
+        assertFalse(size.matches("a", null, "Video", 5 * g, 1, 0, now = now))
+        assertFalse("unknown size is hidden by a size filter", size.matches("a", null, "Video", -1, 1, 0, now = now))
+        // age: last week
+        val week = Filter(age = 2)
+        assertTrue(week.matches("a", null, "Video", g, 1, now - 3 * day, now = now))
+        assertFalse(week.matches("a", null, "Video", g, 1, now - 10 * day, now = now))
+        assertFalse(week.matches("a", null, "Video", g, 1, 0, now = now))
+        // seeders 10+, web seeded always passes
+        val seeds = Filter(seeds = 3)
+        assertTrue(seeds.matches("a", null, "Video", g, 12, 0, now = now))
+        assertFalse(seeds.matches("a", null, "Video", g, 3, 0, now = now))
+        assertTrue(seeds.matches("a", null, "Video", g, -1, 0, webSeeded = true, now = now))
+        // quality and left-out words (the English title counts too)
+        val q = Filter(quality = "1080p", exclude = "cam, sample")
+        assertEquals(2, q.count)
+        assertTrue(q.matches("Film 1080p WEB", null, "Video", g, 1, 0, now = now))
+        assertFalse(q.matches("Film 720p WEB", null, "Video", g, 1, 0, now = now))
+        assertFalse(q.matches("Film 1080p CAM", null, "Video", g, 1, 0, now = now))
+        assertFalse(q.matches("Фильм 1080p", "Film sample 1080p", "Video", g, 1, 0, now = now))
+        // saved and read back
+        val f = Filter("Games", 2, 10, 3, 4, "4K", "repack")
+        assertEquals(f, Filter.fromJson(f.toJson()))
+        assertEquals(Filter(), Filter.fromJson("not json"))
+        assertTrue(f.summary().startsWith("Games · 50 M–16 G"))
+    }
+
+    @Test fun titleScript() {
+        assertEquals("ru", TitleScript.detect("Война и мир 1080p"))
+        assertEquals("zh", TitleScript.detect("流浪地球 2019"))
+        assertEquals("ja", TitleScript.detect("となりのトトロ 1988"))
+        assertEquals("", TitleScript.detect("기생충 2019"))
+        assertEquals("", TitleScript.detect("Plain English title"))
+        assertEquals("Voyna i mir 1080p", TitleScript.prepare("Voyna.i.mir.1080p"))
+        assertEquals("", TitleScript.accept("Война", "Война"))
+        assertEquals("War and Peace", TitleScript.accept("Война и мир", " War  and Peace "))
     }
 
     // ---------------------------------------------------------------- site reader
@@ -251,6 +334,10 @@ class LogicTest {
         assertEquals(1, Safety.assess("ubuntu.iso", gb, 0, null).level)
         assertEquals(0, Safety.assess("ubuntu.iso", gb, -1, null).level)
         assertTrue(Safety.refuseOpen("x.apk")); assertFalse(Safety.refuseOpen("x.mkv"))
+        // the list badge leaves out "no seeders"
+        assertEquals(0, Safety.badge("ubuntu.iso", gb, null))
+        assertEquals(2, Safety.badge("Film 2020 1080p WEB-DL", 2 * gb, listOf("Film.mkv" to 2 * gb, "codec.exe" to 1000L)))
+        assertEquals(1, Safety.badge("Film 2020 1080p BluRay", 5L * 1024 * 1024, null))
     }
 
     // ---------------------------------------------------------------- tracker scrape against a local fake tracker

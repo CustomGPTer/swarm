@@ -30,6 +30,10 @@ object Prefs {
     fun setI(k: String, v: Int) { put { putInt(k, v) }; if (k == "theme") theme.value = v }
     fun setS(k: String, v: String) = put { putString(k, v) }
     fun setF(k: String, v: Float) = put { putFloat(k, v) }
+    /** Saves without telling the torrent engine that a setting changed (for remembered filters and counters). */
+    fun setQuiet(k: String, v: String) { sp.edit().putString(k, v).apply() }
+    fun getL(k: String, d: Long) = try { sp.getLong(k, d) } catch (e: ClassCastException) { d }
+    fun setLQuiet(k: String, v: Long) { sp.edit().putLong(k, v).apply() }
 
     // Bandwidth
     val wifiOnly get() = getB("wifiOnly", true)
@@ -37,6 +41,8 @@ object Prefs {
     val ulLimitKb get() = getI("ulLimitKb", 0)
     val activeLimit get() = getI("activeLimit", 0)
     val maxConnections get() = getI("maxConnections", 200)
+    /** Monthly mobile-data limit in MB. 0 is off (the default). Only matters when Wifi Networks Only is off. */
+    val dataCapMb get() = getI("dataCapMb", 0)
 
     // Storage
     val defaultBase: String get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Swarm").absolutePath
@@ -52,6 +58,8 @@ object Prefs {
     val seedMode get() = getI("seedMode", 1)       // 0 stop, 1 ratio, 2 forever
     val seedRatio get() = getF("seedRatio", 1.0f)
     val seedWifiOnly get() = getB("seedWifiOnly", true)
+    /** Stop seeding a finished torrent after this many hours of seeding. 0 is no time limit (the default). */
+    val seedHours get() = getI("seedHours", 0)
     val vpnMode get() = getI("vpnMode", 1)         // 0 nothing, 1 warn, 2 block
     val safety get() = getB("safety", true)
     val adultFilter get() = getB("adultFilter", true)
@@ -69,6 +77,9 @@ object Prefs {
     val indexMax get() = getI("indexMax", 300_000)
     /** How many DHT nodes the crawler keeps in touch with, as a step on the slider (see [Dht.levels]). 2 (Normal) is the amount used before the slider. */
     val dhtLevel get() = getI("dhtLevel", 2).coerceIn(0, Dht.levels.size - 1)
+
+    // Translation of Russian, Chinese and Japanese titles (off until switched on)
+    val translate get() = getB("translate", false)
 
     // Players
     val bgVideo get() = getB("bgVideo", false)

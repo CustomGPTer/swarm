@@ -22,7 +22,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.jj.swarm.Db
+import uk.jj.swarm.Fmt
 import uk.jj.swarm.Prefs
+import uk.jj.swarm.TranslationPacks
+import uk.jj.swarm.Translator
+import uk.jj.swarm.engine.DataCap
+import uk.jj.dhtcrawler.NativeTranslator
+import java.util.concurrent.atomic.AtomicBoolean
 import uk.jj.swarm.Ui
 import uk.jj.swarm.askAllFiles
 import uk.jj.swarm.engine.Blocklist
@@ -164,7 +170,17 @@ fun SettingsScreen(nav: NavHostController) {
             }
 
             SectionTitle(Icons.Filled.Speed, "Bandwidth")
-            SwitchRow("Wifi Networks Only", "wifiOnly", true, "Nothing is downloaded or uploaded on mobile data")
+            var wifiOnly by remember { mutableStateOf(Prefs.wifiOnly) }
+            var used by remember { mutableLongStateOf(DataCap.used()) }
+            SwitchRow("Wifi Networks Only", "wifiOnly", true, "Nothing is downloaded or uploaded on mobile data") { wifiOnly = it }
+            if (!wifiOnly) {
+                ChoiceRow("Mobile data limit", "dataCapMb", 0, listOf(
+                    Triple(0, "Off", "No monthly limit on mobile data."),
+                    Triple(500, "500 MB", "Stop at 500 MB a month."), Triple(1024, "1 GB", "Stop at 1 GB a month."), Triple(2048, "2 GB", "Stop at 2 GB a month."),
+                    Triple(5120, "5 GB", "Stop at 5 GB a month."), Triple(10240, "10 GB", "Stop at 10 GB a month."), Triple(20480, "20 GB", "Stop at 20 GB a month.")),
+                    "Used on mobile data this month: ${Fmt.size(used)}. Wi-Fi never counts. Swarm waits for Wi-Fi once the limit is reached.")
+                if (used > 0) ValueRow("Reset this month's count", Fmt.size(used), "Start counting again from zero, for example if your allowance renews mid-month") { DataCap.reset(); used = 0 }
+            }
             SpeedSlider("Download speed", "dlLimitKb", "The fastest Swarm may download, for all torrents together. Slide right to the end for no limit.")
             SpeedSlider("Upload speed", "ulLimitKb", "The fastest Swarm may upload, for all torrents together. Slide right to the end for no limit.")
             NumberRow("Active Torrent Limit", "activeLimit", 0, "", "Off", "How many torrents download at once. The rest wait in a queue. Leave empty for no limit.", 50)
@@ -173,7 +189,7 @@ fun SettingsScreen(nav: NavHostController) {
             SectionTitle(Icons.Filled.Folder, "Others")
             TextRow("Default Download Folder", "baseDir", Prefs.defaultBase, "Full path of the folder downloads are saved in.", display = { it.trimEnd('/').substringAfterLast('/') })
             if (!allFiles) ValueRow("File access", "Off", "Needed to save into Download and to sort files. Tap to allow.") { askAllFiles(ctx); allFiles = hasAllFiles() }
-            SwitchRow("Sort into folders", "autoSort", true, "Finished downloads go into Movies, TV, Music, Books or Other inside the download folder")
+            SwitchRow("Sort into folders", "autoSort", true, "Downloads go into Movies, TV, Music, Books, Pictures, Software, Games, Archives or Other inside the download folder")
             NumberRow("Incoming Port", "port", 0, "", "0", "The port other peers connect to. 0 lets Swarm pick one. Use 1024 to 65535.", 65535)
 
             SectionTitle(Icons.Filled.OndemandVideo, "Video")
@@ -199,6 +215,12 @@ fun SettingsScreen(nav: NavHostController) {
                 Triple(1, "Seed to ratio", "Upload until you have given back as much as you took, then stop."),
                 Triple(2, "Keep seeding", "Keep uploading until you pause it yourself.")))
             ChoiceRow("Ratio to seed to", "seedRatioX10", 10, listOf(Triple(5, "0.5", "Give back half"), Triple(10, "1.0", "Give back the same amount"), Triple(20, "2.0", "Give back twice as much"), Triple(30, "3.0", "Give back three times as much"))) { Prefs.setF("seedRatio", it / 10f) }
+            ChoiceRow("Stop seeding after", "seedHours", 0, listOf(
+                Triple(0, "No time limit", "Only the choice above decides when seeding stops."),
+                Triple(1, "1 hour", "Stop once a torrent has seeded for an hour, even if the ratio isn't reached."),
+                Triple(6, "6 hours", "Stop after 6 hours of seeding."), Triple(12, "12 hours", "Stop after 12 hours of seeding."),
+                Triple(24, "1 day", "Stop after a day of seeding."), Triple(72, "3 days", "Stop after 3 days of seeding."), Triple(168, "1 week", "Stop after a week of seeding.")),
+                "A time limit as well as the ratio. Whichever comes first stops it. Doesn't apply when set to Stop.")
             SwitchRow("Upload on Wi-Fi only", "seedWifiOnly", true, "Finished torrents never seed on mobile data")
 
             SectionTitle(Icons.Filled.Security, "Privacy and safety")
@@ -218,6 +240,8 @@ fun SettingsScreen(nav: NavHostController) {
                 }
             }
 
+            TranslationSection()
+
             SectionTitle(Icons.Filled.Hub, "DHT index")
             ChoiceRow("Crawler runs", "crawlMode", 1, listOf(
                 Triple(0, "Off", "The index stops growing."),
@@ -234,4 +258,75 @@ fun SettingsScreen(nav: NavHostController) {
         clearIndex = false
         scope.launch(Dispatchers.IO) { Db.get(ctx).dhtClear(); indexCount = 0; Ui.say("DHT index cleared") }
     }) { Text("The crawler will start again from empty.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
+}
+
+
+/** Settings > Translation: switch it on, download or remove each language pack, and see what it is doing. */
+@Composable
+fun TranslationSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var on by remember { mutableStateOf(Prefs.translate) }
+    var installed by remember { mutableStateOf(TranslationPacks.installedLangs(ctx).toSet()) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    val cancel = remember { AtomicBoolean(false) }
+    var redo by remember { mutableStateOf(false) }
+    var done by remember { mutableLongStateOf(-1) }
+    val status by Translator.status.collectAsState()
+    val tick by Translator.indexTick.collectAsState()
+    LaunchedEffect(on, tick) { if (on) done = withContext(Dispatchers.IO) { Db.get(ctx).dhtTranslatedCount() } }
+
+    SectionTitle(Icons.Filled.Translate, "Translation")
+    if (!NativeTranslator.supported) {
+        Text("Translation needs a 64-bit ARM phone, which this one isn't.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+        return
+    }
+    Row(Modifier.fillMaxWidth().clickable { on = !on; Prefs.setB("translate", on); if (on) Translator.kickIndex(ctx) }.padding(horizontal = 22.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Show foreign titles in English", fontSize = 16.sp)
+            Text("Russian, Chinese and Japanese names get an English line underneath, in Search and the DHT tab, and English words find them in the DHT tab.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(on, { on = it; Prefs.setB("translate", it); if (it) Translator.kickIndex(ctx) })
+    }
+    if (!on) return
+    Text("Translating happens on your phone with Mozilla's open-source Firefox translation engine, so titles are never sent anywhere. Each language pack downloads once from Mozilla and is checked before it is used.",
+        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+    TranslationPacks.packs.forEach { p ->
+        val have = p.lang in installed
+        Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(p.label + " to English", fontSize = 16.sp)
+                Text(when { have -> "Downloaded · ${Fmt.size(p.bytes)}"; busy == p.lang -> "Downloading… ${(progress * 100).toInt()}% of ${Fmt.size(p.bytes)}"; else -> "Not downloaded · ${Fmt.size(p.bytes)}" },
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (busy == p.lang) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 12.dp))
+            }
+            when {
+                have -> OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { TranslationPacks.remove(ctx, p.lang); installed = installed - p.lang; Ui.say("${p.label} pack removed") } }) { Text("Remove") }
+                busy == p.lang -> TextButton(onClick = { cancel.set(true) }) { Text("Cancel") }
+                else -> Button(onClick = {
+                    if (busy != null) return@Button
+                    busy = p.lang; progress = 0f; cancel.set(false)
+                    scope.launch(Dispatchers.IO) {
+                        try {
+                            TranslationPacks.download(ctx, p.lang, cancel) { d, t -> progress = if (t > 0) d.toFloat() / t else 0f }
+                            installed = installed + p.lang
+                            Ui.say("${p.label} pack ready. Titles are being translated.")
+                            Translator.kickIndex(ctx)
+                        } catch (e: java.util.concurrent.CancellationException) { Ui.say("Download cancelled")
+                        } catch (e: Exception) { Ui.say(e.message?.takeIf { it.endsWith(".") } ?: "Could not download the ${p.label} pack. Check your connection and try again.") }
+                        busy = null
+                    }
+                }, enabled = busy == null) { Text("Download") }
+            }
+        }
+    }
+    if (installed.isEmpty()) Text("Download at least one language pack to start.", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+    if (status.isNotBlank()) Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+    else if (installed.isNotEmpty() && done >= 0) Text("%,d titles in your DHT index translated so far.".format(done), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+    if (installed.isNotEmpty()) ValueRow("Translate everything again", "", "Clears the English titles and translates them again") { redo = true }
+    if (redo) ChoiceDialog("Translate everything again?", "Cancel", "Start", { redo = false }, {
+        redo = false
+        scope.launch(Dispatchers.IO) { Db.get(ctx).dhtClearEnglish(); Translator.kickIndex(ctx); Ui.say("Translating again in the background") }
+    }) { Text("This can take a while for a big index. It pauses during Battery Saver unless the phone is charging.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
 }

@@ -1,10 +1,12 @@
-# Swarm 1.4 — torrent app for Android
+# Swarm 1.5 — torrent app for Android
 
 Original app. No ads, no analytics, no accounts. Swarm talks to the BitTorrent network, to the search
 sources you switch on, and to GitHub (at most twice a day) to see whether a newer version is out.
 
 The torrent engine is [libtorrent](https://www.libtorrent.org) (BSD 3-Clause) through
-[libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT). The players use AndroidX Media3
+[libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT). Optional title translation uses Mozilla's
+[Bergamot / Firefox translations](https://github.com/mozilla/translations) engine (MPL-2.0), built as
+`app/src/main/jniLibs/arm64-v8a/libdhttranslate.so`, with language packs downloaded from Mozilla on request. The players use AndroidX Media3
 (Apache-2.0) with the FFmpeg decoder from
 [jellyfin-androidx-media](https://github.com/jellyfin/jellyfin-androidx-media) (GPL-3.0), which is why
 Swarm as a whole is released under the GNU General Public License, version 3. See `LICENSE`.
@@ -19,19 +21,23 @@ Website, download and release notes: https://torusapps.com/swarm/
 - **Torrent page**: progress, speed graph and piece map; Files (untick, download one first), Peers and
   Trackers tabs; per-torrent speed limits, re-check, queue up and down, Play now (downloads in order).
 - **Search tab**: keyword search across the enabled sources with seeders, leechers, size and age, live
-  tracker scrape, sorting and a category filter. Built-in sources are the Internet Archive and Linux
+  tracker scrape, sorting and filters (type: Video, Audio, Images, Books, Software, Games, Archives,
+  Other; size range, age, seeders, video quality, words to leave out). Choose files before a download starts. Built-in sources are the Internet Archive and Linux
   Tracker. Add your own as a Torznab address (Jackett, Prowlarr) or the address of a site's results page.
 - **DHT tab**: a crawler (BEP 51 sampling plus what the node hears) fetches names and file lists into a
-  full-text index kept on the phone. When it runs and how big the index may grow are settings.
+  full-text index kept on the phone, with the same filters (each entry's type comes from its files). When
+  it runs and how big the index may grow are settings.
+- **Translation** (optional): Russian, Chinese and Japanese titles shown in English, translated on the
+  phone; English words then find them in the DHT index.
 - **Video and Music tabs**: built-in players; videos still downloading are listed first and play straight away; music carries on in the background.
-- **Settings**: theme, Wi-Fi only, download and upload speed sliders, DHT nodes slider, active torrent limit, connection limit, download folder,
-  sort into folders, port, public trackers, encryption, seeding (ratio / stop / keep going), VPN warning
+- **Settings**: theme, Wi-Fi only, monthly mobile-data limit, download and upload speed sliders, DHT nodes slider, active torrent limit, connection limit, download folder,
+  sort into folders, port, public trackers, encryption, seeding (ratio / stop / keep going, plus an optional time limit), VPN warning
   or block, safety checks, adult filter, IP blocklist, Auto-Shutdown, battery saver, scheduled hours,
   only while charging, crawler mode and index size.
 - **Help**: a searchable Help page (top of Settings and in the side menu) explaining every tab and setting, with
   step-by-step guides for adding a website source and a Torznab / Jackett address, and what the DHT is.
 - **Side menu**: search sources, RSS feeds with filters and automatic downloading, watchlist for saved
-  searches, create a torrent, a browser that picks up torrent links, backup and restore, update check.
+  searches (sources and the DHT index, with their filters), create a torrent, a browser that picks up torrent links, backup and restore, update check.
 
 Only download and share things you have the right to.
 

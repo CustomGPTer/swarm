@@ -198,13 +198,17 @@ fun WatchScreen(nav: NavHostController) {
     var add by remember { mutableStateOf(false) }
     LaunchedEffect(reload) { rows = withContext(Dispatchers.IO) { Db.get(ctx).watches() } }
     BackPage("Watchlist", { nav.popBackStack() }, actions = { IconButton(onClick = { add = true }) { Icon(Icons.Filled.Add, "Add") } }) {
-        Text("Saved searches. About once an hour Swarm runs each one across your sources and sends a notification when something new appears.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp))
-        if (rows.isEmpty()) EmptyState("Nothing on your watchlist.", "Tap the bell on any search to add it.")
+        Text("Saved searches. About once an hour Swarm runs each one across your sources and your DHT index, with the filters it was saved with, and sends a notification when something new appears.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp))
+        if (rows.isEmpty()) EmptyState("Nothing on your watchlist.", "Tap the bell on any search, in Search or the DHT tab, to add it.")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             rows.forEach { r ->
-                Row(Modifier.fillMaxWidth().clickable { SearchState.run(ctx, r.query); Ui.tab.value = 1; nav.popBackStack() }.padding(start = 22.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable { SearchState.loadFilter(); SearchState.useFilter(r.filter); SearchState.run(ctx, r.query); Ui.tab.value = 1; nav.popBackStack() }.padding(start = 22.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) { Text(r.query, fontSize = 16.sp); Text("Checked " + if (r.lastCheck > 0) Fmt.age(r.lastCheck) else "never", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(r.query.ifBlank { "Anything new" }, fontSize = 16.sp)
+                        if (!r.filter.isEmpty) Text(r.filter.summary(), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                        Text("Checked " + if (r.lastCheck > 0) Fmt.age(r.lastCheck) else "never", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     IconButton(onClick = { scope.launch(Dispatchers.IO) { Db.get(ctx).deleteWatch(r.id); reload++ } }) { Icon(Icons.Filled.Delete, "Remove") }
                 }
             }
@@ -325,7 +329,7 @@ fun AboutScreen(nav: NavHostController) {
             SectionTitle(Icons.Filled.BugReport, "Problems")
             ValueRow("Last crash report", if (crash.isBlank()) "None" else "View", "If Swarm ever closes by itself, the reason is kept here") { if (crash.isNotBlank()) showCrash = true }
             SectionTitle(Icons.Filled.Gavel, "Open source licences")
-            Text("Swarm is built on these open-source projects:\n\n• libtorrent (Arvid Norberg and contributors), BSD 3-Clause\n• libtorrent4j (Alden Torres), MIT\n• AndroidX, Jetpack Compose and Media3 (Google), Apache 2.0\n• FFmpeg audio decoders via the Jellyfin Media3 build, LGPL 2.1+ / GPL 3\n• OkHttp (Square), Apache 2.0\n• jsoup (Jonathan Hedley), MIT\n• ZXing and ZXing Android Embedded, Apache 2.0\n• Kotlin and kotlinx.coroutines (JetBrains), Apache 2.0",
+            Text("Swarm is built on these open-source projects:\n\n• libtorrent (Arvid Norberg and contributors), BSD 3-Clause\n• libtorrent4j (Alden Torres), MIT\n• AndroidX, Jetpack Compose and Media3 (Google), Apache 2.0\n• FFmpeg audio decoders via the Jellyfin Media3 build, LGPL 2.1+ / GPL 3\n• OkHttp (Square), Apache 2.0\n• jsoup (Jonathan Hedley), MIT\n• ZXing and ZXing Android Embedded, Apache 2.0\n• Kotlin and kotlinx.coroutines (JetBrains), Apache 2.0\n• Firefox translations / Bergamot and Marian (Mozilla and contributors), MPL 2.0, with SentencePiece and Ruy, Apache 2.0, for the optional title translation",
                 fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp))
             Text("BitTorrent is a way of moving files. What you move with it is your responsibility: only download and share things you have the right to.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp))
         }

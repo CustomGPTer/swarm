@@ -191,6 +191,7 @@ object Crawler {
         if (!db.dhtInsert(hash, name, meta.size, meta.files.size, sb.toString())) return false
         if (meta.seeds >= 0) db.dhtSetSwarm(hash, meta.seeds, maxOf(0, meta.peers - meta.seeds))
         added++
+        if (added % 20 == 0 || Prefs.translate) uk.jj.swarm.Translator.kickIndex(Engine.app)
         return true
     }
 

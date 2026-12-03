@@ -31,6 +31,12 @@ object Safety {
         return Risk(level, reasons)
     }
 
+    /**
+     * The badge shown on a result in the Search and DHT lists: 2 Risky (red), 1 Check (amber), 0 none.
+     * Leaves out "no seeders", which the list already shows with its coloured dot.
+     */
+    fun badge(title: String, size: Long, files: List<Pair<String, Long>>?): Int = assess(title, size, 1, files).level
+
     /** Files Swarm refuses to open from inside the app. */
     fun refuseOpen(name: String): Boolean = Kind.ext(name) in Kind.RISKY
 }
