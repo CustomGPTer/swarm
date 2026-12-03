@@ -1,13 +1,9 @@
-Swarm 1.5: filters, English titles, and choosing files before a download.
+Swarm 1.5.1: private downloads, and deletes that leave nothing behind.
 
-- Filters on the Search and DHT tabs: Video, Audio, Images, Books, Software, Games, Archives or Other, plus size range, age, seeders, video quality (SD to 4K) and words to leave out. Each tab remembers its own
-- Offline translation: switch it on in Settings > Translation and Russian, Chinese and Japanese titles show in English. It all happens on your phone, and English words then find them in the DHT tab. Each language pack downloads once from Mozilla
-- Choose files: on a result's page, tick only the files you want before downloading
-- Results that look fake or risky are marked in the lists, and Swarm asks before downloading anything marked Risky
-- Saved searches keep their filters and now check the DHT index too. The DHT tab has the bell as well
-- Settings > Bandwidth: optional monthly mobile-data limit (when Wifi Networks Only is off)
-- Settings > Seeding: optional time limit, from an hour to a week
-- Sort into folders now also uses Pictures, Software, Games and Archives
-- Help has new pages on filters and translation
+- Downloads are now private to start with. They are kept inside Swarm, where your gallery, music apps and other apps can't see them, until you add one to your gallery
+- The Video tab lists your Swarm videos in two lists, In Swarm and In Gallery. Each one has a menu: Play, Add to Gallery or Make private, Share, and Delete
+- Delete now leaves nothing behind: the file, its gallery entry and thumbnail, where you stopped watching, and any empty folders. Before, a deleted video could still show in the gallery
+- Settings > Others: Keep downloads private (on to start with), and Make older downloads private to move earlier downloads out of Download/Swarm and your gallery
+- Private downloads are deleted if you uninstall Swarm, so add anything you want to keep to your gallery first
 
 Installs over the earlier version and keeps everything.
