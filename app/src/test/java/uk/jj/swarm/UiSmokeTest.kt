@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -71,7 +73,13 @@ class UiSmokeTest {
             // the five tabs
             Ui.tab.value = 1; rule.waitForIdle(); see("Latest from your sources"); see("2 sources switched on"); shot("03-search-start")
             Ui.tab.value = 2; rule.waitForIdle(); see("Your DHT index is empty so far."); see("0 torrents in your index"); shot("04-dht-empty")
-            Ui.tab.value = 3; rule.waitForIdle(); see("Swarm needs permission to list your videos.")
+            // 1.5.1: the Video tab lists Swarm's own videos, private ones first, with options on each
+            val clip = java.io.File(Store.privateRoot(rule.activity), "Holiday clip.mp4").apply { writeBytes(ByteArray(4096)) }
+            Ui.tab.value = 3; rule.waitForIdle(); see("Holiday clip.mp4"); see("In Swarm (1)"); see("In Gallery (0)")
+            rule.onNodeWithContentDescription("Options for this video").performClick(); see("Add to Gallery"); see("Share"); shot("05b-video-options")
+            rule.onAllNodesWithText("Delete").onFirst().performClick(); see("Delete this video?"); see("with nothing left behind")
+            rule.onNodeWithText("DELETE").performClick()
+            rule.waitUntil(10000) { !clip.exists() }; see("No videos kept in Swarm yet.")
             Ui.tab.value = 4; rule.waitForIdle(); see("Swarm needs permission to list your music.")
             Ui.tab.value = 0; rule.waitForIdle(); see("Torrents (0)")
             println("TABS OK")
@@ -119,7 +127,7 @@ class UiSmokeTest {
 
             // bottom bar by touch
             tab("DHT").performClick(); see("Your DHT index is empty so far.")
-            tab("Video").performClick(); see("Swarm needs permission to list your videos.")
+            tab("Video").performClick(); see("No videos kept in Swarm yet.")
             tab("Torrents").performClick(); see("Torrents (0)")
             rule.onNodeWithText("Start Downloading").performClick(); see("Latest from your sources")
             Ui.tab.value = 0; rule.waitForIdle()

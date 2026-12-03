@@ -41,8 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uk.jj.swarm.Db
+import uk.jj.swarm.Ui
 import uk.jj.swarm.Fmt
 import uk.jj.swarm.play.Music
 import uk.jj.swarm.play.PlayerActivity
@@ -61,28 +63,41 @@ private fun downloadingVideos(): List<DlVideo> = try {
     }
 } catch (t: Throwable) { emptyList() }
 
-data class VideoItem(val id: Long, val name: String, val path: String, val size: Long, val duration: Long, val isNew: Boolean)
+/** One of Swarm's own videos: from a torrent in the list, or left in a Swarm folder after its torrent was removed. */
+data class SwVideo(val path: String, val name: String, val size: Long, val hash: String?, val index: Int, val torrent: String,
+                   val private: Boolean, val isNew: Boolean, val modified: Long)
 
 private fun granted(ctx: Context, video: Boolean): Boolean {
     val p = if (Build.VERSION.SDK_INT >= 33) (if (video) Manifest.permission.READ_MEDIA_VIDEO else Manifest.permission.READ_MEDIA_AUDIO) else Manifest.permission.READ_EXTERNAL_STORAGE
     return ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
 }
 
-private fun loadVideos(ctx: Context): List<VideoItem> {
-    val out = ArrayList<VideoItem>()
+/** Finished files of the torrents in the list (and loose ones in Swarm's folders) that [want] picks out. */
+private fun swarmFiles(ctx: Context, want: (String) -> Boolean): List<SwVideo> {
+    val out = LinkedHashMap<String, SwVideo>()
     val db = Db.get(ctx)
     try {
-        ctx.contentResolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATA, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION),
-            null, null, MediaStore.Video.Media.DATE_ADDED + " DESC")?.use { c ->
-            while (c.moveToNext()) {
-                val path = c.getString(2) ?: continue
-                out += VideoItem(c.getLong(0), c.getString(1) ?: File(path).name, path, c.getLong(3), c.getLong(4), db.position(path) == 0L)
+        for (t in uk.jj.swarm.engine.Engine.torrents.value) {
+            if (!t.hasMeta) continue
+            for (f in uk.jj.swarm.engine.Engine.files(t.hash)) {
+                if (!want(f.path) || f.priority == 0 || f.done < f.size) continue
+                val file = uk.jj.swarm.engine.Engine.filePath(t.hash, f.index) ?: continue
+                if (!file.isFile) continue
+                out[file.absolutePath] = SwVideo(file.absolutePath, file.name, file.length(), t.hash, f.index, t.name, uk.jj.swarm.Store.isPrivate(ctx, file),
+                    db.position(file.absolutePath) == 0L, file.lastModified())
+            }
+        }
+        for (root in uk.jj.swarm.Store.roots(ctx)) {
+            root.walkTopDown().maxDepth(6).filter { it.isFile && want(it.name) && it.absolutePath !in out }.forEach { file ->
+                out[file.absolutePath] = SwVideo(file.absolutePath, file.name, file.length(), null, -1, "", uk.jj.swarm.Store.isPrivate(ctx, file),
+                    db.position(file.absolutePath) == 0L, file.lastModified())
             }
         }
     } catch (e: Exception) { }
-    return out
+    return out.values.sortedByDescending { it.modified }
 }
+
+private val thumbs = android.util.LruCache<String, Bitmap>(80)
 
 private fun loadTracks(ctx: Context): List<Track> {
     val out = ArrayList<Track>()
@@ -97,6 +112,9 @@ private fun loadTracks(ctx: Context): List<Track> {
             }
         }
     } catch (e: Exception) { }
+    // Private downloads are not in the phone's media list, so add Swarm's own audio files too.
+    val have = out.map { it.path }.toHashSet()
+    for (f in swarmFiles(ctx) { uk.jj.swarm.Kind.isAudio(it) }) if (f.path !in have) out += Track(File(f.path).nameWithoutExtension, "Unknown", f.torrent, f.path, 0)
     return out
 }
 
@@ -106,12 +124,11 @@ private fun NeedPermission(what: String, onGrant: () -> Unit) {
 }
 
 @Composable
-private fun Thumb(id: Long) {
-    val ctx = LocalContext.current
-    var bmp by remember(id) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(id) {
-        bmp = withContext(Dispatchers.IO) {
-            try { ctx.contentResolver.loadThumbnail(ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id), Size(240, 240), null) } catch (e: Exception) { null }
+private fun Thumb(path: String) {
+    var bmp by remember(path) { mutableStateOf(thumbs.get(path)) }
+    LaunchedEffect(path) {
+        if (bmp == null) bmp = withContext(Dispatchers.IO) {
+            try { android.media.ThumbnailUtils.createVideoThumbnail(File(path), Size(240, 240), null).also { thumbs.put(path, it) } } catch (e: Exception) { null }
         }
     }
     Box(Modifier.size(62.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -124,32 +141,49 @@ private fun Thumb(id: Long) {
 @Composable
 fun VideoScreen(openMenu: () -> Unit) {
     val ctx = LocalContext.current
-    var ok by remember { mutableStateOf(granted(ctx, true)) }
-    var items by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<SwVideo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var filtering by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var reload by remember { mutableIntStateOf(0) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ok = granted(ctx, true); reload++ }
+    var tab by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<SwVideo?>(null) }
+    val torrents by uk.jj.swarm.engine.Engine.torrents.collectAsState()
+    val done = torrents.count { it.completed }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) PlayerActivity.startUri(ctx, uri) }
-    LaunchedEffect(ok, reload) { if (ok) { items = withContext(Dispatchers.IO) { loadVideos(ctx) }; loaded = true } }
+    LaunchedEffect(reload, done) { items = withContext(Dispatchers.IO) { swarmFiles(ctx) { uk.jj.swarm.Kind.isVideo(it) } }; loaded = true }
     var dl by remember { mutableStateOf<List<DlVideo>>(emptyList()) }
     LaunchedEffect(Unit) { while (true) { dl = withContext(Dispatchers.IO) { downloadingVideos() }; kotlinx.coroutines.delay(3000) } }
     BackHandler(enabled = filtering) { filtering = false; filter = "" }
     val dlPaths = dl.map { it.path }.toSet()
-    val shownDl = dl.filter { filter.isBlank() || it.name.contains(filter.trim(), true) }
-    val shown = items.filter { it.path !in dlPaths && (filter.isBlank() || it.name.contains(filter.trim(), true)) }
+    val match = { n: String -> filter.isBlank() || n.contains(filter.trim(), true) }
+    val shownDl = if (tab == 0) dl.filter { match(it.name) } else emptyList()
+    val mine = items.filter { it.path !in dlPaths && match(it.name) }
+    val priv = mine.filter { it.private }; val gal = mine.filter { !it.private }
+    val shown = if (tab == 0) priv else gal
+
+    fun act(v: SwVideo, what: String, job: () -> Any?) {
+        busy = v.path
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { try { job() != null } catch (e: Exception) { false } }
+            busy = null; reload++
+            Ui.say(if (ok) what else "That didn't work. Try again once the video has finished downloading.")
+        }
+    }
 
     Page("Video", Icons.Filled.Menu, openMenu, actions = {
         IconButton(onClick = { filtering = true }) { Icon(Icons.Filled.Search, "Filter videos") }
         IconButton(onClick = { pick.launch(arrayOf("video/*")) }) { Icon(Icons.Filled.FolderOpen, "Open a video file") }
     }, header = if (filtering) ({ SearchHeader(filter, { filter = it }, "Filter your videos", { filtering = false; filter = "" }, {}) }) else null) {
+        SubTabs(listOf("In Swarm (${priv.size})", "In Gallery (${gal.size})"), tab) { tab = it }
         when {
-            !ok -> NeedPermission("videos") { ask.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)) }
-            loaded && shown.isEmpty() && shownDl.isEmpty() -> EmptyState("No videos here yet.", "Video downloads appear in this tab. You can play one while it is still downloading.")
-            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 14.dp, bottom = 16.dp)) {
+            loaded && shown.isEmpty() && shownDl.isEmpty() -> if (tab == 0) EmptyState("No videos kept in Swarm yet.", "Video downloads are kept here, private, out of your gallery. Use ⋮ on a video to add it to your gallery.")
+                else EmptyState("No Swarm videos in your gallery.", "Use ⋮ on a video in Swarm, then Add to Gallery.")
+            else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp)) {
                 if (shownDl.isNotEmpty()) item(key = "dl-head") {
-                    Text("Downloading now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, bottom = 4.dp))
+                    Text("Downloading now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, top = 8.dp, bottom = 4.dp))
                 }
                 items(shownDl, key = { "dl-" + it.hash + it.index }) { v ->
                     Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(ctx, File(v.path), v.name, v.hash, v.index) }.padding(horizontal = 22.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -165,21 +199,62 @@ fun VideoScreen(openMenu: () -> Unit) {
                     }
                 }
                 if (shownDl.isNotEmpty() && shown.isNotEmpty()) item(key = "done-head") {
-                    Text("On this phone", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, top = 12.dp, bottom = 4.dp))
+                    Text("Downloaded", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, top = 12.dp, bottom = 4.dp))
                 }
-                items(shown, key = { it.id }) { v ->
-                    Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(ctx, File(v.path), v.name); reload++ }.padding(horizontal = 22.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                items(shown, key = { it.path }) { v ->
+                    var menu by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(ctx, File(v.path), v.name); reload++ }.padding(start = 22.dp, end = 6.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box {
-                            Thumb(v.id)
+                            Thumb(v.path)
                             if (v.isNew) Box(Modifier.clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 8.dp)).background(Color(0xFFE5484D)).padding(horizontal = 5.dp, vertical = 1.dp)) { Text("NEW", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
                         }
                         Column(Modifier.weight(1f).padding(start = 14.dp)) {
                             Text(v.name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
-                            Text(Fmt.size(v.size) + if (v.duration > 0) "  ·  " + Fmt.time(v.duration) else "", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(if (v.private) Icons.Filled.Lock else Icons.Filled.PhotoLibrary, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("  " + Fmt.size(v.size) + (if (v.private) " · Private" else " · In your gallery"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (busy == v.path) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }, enabled = busy == null) { Icon(Icons.Filled.MoreVert, "Options for this video") }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem({ Text("Play") }, { menu = false; PlayerActivity.start(ctx, File(v.path), v.name) }, leadingIcon = { Icon(Icons.Filled.PlayArrow, null) })
+                                if (v.private) DropdownMenuItem({ Text("Add to Gallery") }, {
+                                    menu = false
+                                    act(v, "Added to your gallery, in Movies/Swarm") { if (v.hash != null) uk.jj.swarm.engine.Engine.toGallery(v.hash, v.index) else File(v.path).let { f -> uk.jj.swarm.Store.freeName(uk.jj.swarm.Store.galleryDir(f.name).apply { mkdirs() }, f.name).takeIf { uk.jj.swarm.Store.moveLoose(ctx, f, it) }?.also { uk.jj.swarm.Store.scan(ctx, listOf(it.absolutePath)) } } }
+                                }, leadingIcon = { Icon(Icons.Filled.PhotoLibrary, null) })
+                                else DropdownMenuItem({ Text("Make private") }, {
+                                    menu = false
+                                    act(v, "Taken out of your gallery and kept privately in Swarm") { if (v.hash != null) uk.jj.swarm.engine.Engine.toPrivate(v.hash, v.index) else File(v.path).let { f -> uk.jj.swarm.Store.freeName(uk.jj.swarm.Store.privateRoot(ctx), f.name).takeIf { uk.jj.swarm.Store.moveLoose(ctx, f, it) }?.also { uk.jj.swarm.Store.unindex(ctx, listOf(f.absolutePath)) } } }
+                                }, leadingIcon = { Icon(Icons.Filled.Lock, null) })
+                                DropdownMenuItem({ Text("Share") }, { menu = false; uk.jj.swarm.Actions.shareFile(ctx, File(v.path)) }, leadingIcon = { Icon(Icons.Filled.Share, null) })
+                                DropdownMenuItem({ Text("Delete") }, { menu = false; deleting = v }, leadingIcon = { Icon(Icons.Filled.Delete, null) })
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+    deleting?.let { v ->
+        val whole = v.hash != null && uk.jj.swarm.engine.Engine.files(v.hash).count { it.priority > 0 } <= 1
+        ChoiceDialog("Delete this video?", "Cancel", "Delete", { deleting = null }, {
+            deleting = null
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    if (v.hash != null) uk.jj.swarm.engine.Engine.deleteFile(v.hash, v.index)
+                    else uk.jj.swarm.Store.wipe(ctx, listOf(File(v.path)))
+                }
+                thumbs.remove(v.path); kotlinx.coroutines.delay(600); reload++; Ui.say("Video deleted")
+            }
+        }) {
+            Text(v.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp))
+            Text(when {
+                whole -> "It is deleted from this phone, along with its torrent \"${v.torrent}\". Nothing is left behind: not in Swarm, not in your gallery, and no thumbnail."
+                v.hash != null -> "It is deleted from this phone, gallery included, with nothing left behind. The rest of \"${v.torrent}\" stays, but it stops sharing."
+                else -> "It is deleted from this phone, gallery included, with nothing left behind."
+            }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

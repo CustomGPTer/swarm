@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.AnnounceEntry
+import org.libtorrent4j.FileStorage
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
@@ -294,6 +295,8 @@ object Engine {
     }
 
     fun baseDir(): File {
+        // Private by default: inside Swarm's own storage, out of sight of the gallery and other apps.
+        if (Prefs.privateDownloads) return uk.jj.swarm.Store.privateRoot(app)
         val f = File(Prefs.baseDir)
         if (canWrite(f)) return f
         val fb = File(app.getExternalFilesDir(null) ?: app.filesDir, "Downloads")
@@ -406,6 +409,7 @@ object Engine {
 
     private fun restore() {
         for (r in db.torrents()) reg[r.hash] = r
+        for ((hash, idx, now) in db.movedFiles()) renamed.getOrPut(hash) { ConcurrentHashMap() }[idx] = now
         for (r in reg.values) File(resumeDir, "${r.hash}.only").takeIf { it.isFile }?.let { f -> pendingFiles[r.hash] = f.readLines().filter { it.isNotBlank() }.toSet() }
         for (r in reg.values) {
             try {
@@ -634,13 +638,146 @@ object Engine {
         } catch (t: Throwable) { Log.w(TAG, "sort", t) }
     }
 
+    /** Lists finished files in the phone's media list, unless they are private (the gallery never sees those). */
     private fun scan(h: TorrentHandle) {
         try {
             val ti = h.torrentFile() ?: return
-            val fs = ti.files(); val base = h.savePath()
-            val paths = (0 until fs.numFiles()).map { File(base, fs.filePath(it)).absolutePath }.toTypedArray()
+            val fs = ti.files()
+            val paths = (0 until fs.numFiles()).map { abs(h, fs, it) }.filter { !uk.jj.swarm.Store.isPrivate(app, it) }.map { it.absolutePath }.toTypedArray()
             if (paths.isNotEmpty()) MediaScannerConnection.scanFile(app, paths, null, null)
         } catch (t: Throwable) { }
+    }
+
+    /**
+     * Files moved out of their torrent's folder (added to the gallery, or made private while the rest stays public):
+     * info-hash to file index to where it is now. libtorrent knows too, but the file list it hands back keeps the
+     * original names, so Swarm keeps its own note (saved in the database, so it survives a restart).
+     */
+    private val renamed = ConcurrentHashMap<String, ConcurrentHashMap<Int, String>>()
+
+    /** Where a torrent's file is on the phone. */
+    private fun abs(h: TorrentHandle, fs: FileStorage, i: Int): File {
+        val hash = try { h.infoHash().toHex() } catch (t: Throwable) { null }
+        hash?.let { renamed[it]?.get(i) }?.let { return File(it) }
+        val p = fs.filePath(i)
+        return if (p.startsWith("/")) File(p) else File(h.savePath(), p)
+    }
+
+    /** Every file of a torrent, wherever each one is now (including files added to the gallery). */
+    fun allFiles(hash: String): List<File> {
+        val h = find(hash) ?: return emptyList()
+        val ti = try { h.torrentFile() } catch (t: Throwable) { null } ?: return emptyList()
+        val fs = ti.files()
+        return (0 until fs.numFiles()).filter { !fs.padFileAt(it) }.map { abs(h, fs, it) }
+    }
+
+    /** The torrent and file index a path belongs to, if any torrent in the list has it. */
+    fun locate(path: String): Pair<String, Int>? {
+        val want = try { File(path).canonicalPath } catch (e: Exception) { path }
+        for (row in reg.values) {
+            val h = find(row.hash) ?: continue
+            val ti = try { h.torrentFile() } catch (t: Throwable) { null } ?: continue
+            val fs = ti.files()
+            for (i in 0 until fs.numFiles()) {
+                val f = abs(h, fs, i)
+                if ((try { f.canonicalPath } catch (e: Exception) { f.absolutePath }) == want) return row.hash to i
+            }
+        }
+        return null
+    }
+
+    /**
+     * Waits for a file to finish moving (libtorrent moves files in the background), and for the torrent to have
+     * noted its new place.
+     */
+    private fun waitMoved(from: File, to: File, secs: Int): Boolean {
+        var waited = 0
+        while (waited < secs * 10) { if (to.exists() && !from.exists()) return true; Thread.sleep(100); waited++ }
+        return to.exists() && !from.exists()
+    }
+
+    /**
+     * Adds one file of a torrent to the phone's gallery (Movies/Swarm, Music/Swarm or Pictures/Swarm).
+     * The torrent keeps track of it there, so it carries on seeding. Returns the new place, or null.
+     */
+    fun toGallery(hash: String, index: Int): File? {
+        val h = find(hash) ?: return null
+        val ti = h.torrentFile() ?: return null
+        val fs = ti.files()
+        val from = abs(h, fs, index)
+        if (!from.exists()) return null
+        val dir = uk.jj.swarm.Store.galleryDir(from.name).apply { mkdirs() }
+        val to = uk.jj.swarm.Store.freeName(dir, from.name)
+        h.renameFile(index, to.absolutePath)
+        if (!waitMoved(from, to, 600)) return null
+        renamed.getOrPut(hash) { ConcurrentHashMap() }[index] = to.absolutePath
+        db.setMoved(hash, index, fs.filePath(index), to.absolutePath)
+        db.movePath(from.absolutePath, to.absolutePath)
+        MediaScannerConnection.scanFile(app, arrayOf(to.absolutePath), null, null)
+        uk.jj.swarm.Store.pruneEmpty(app, from.parentFile)
+        return to
+    }
+
+    /** Takes a file out of the gallery into Swarm's private storage (back where it was, when it came from there). */
+    fun toPrivate(hash: String, index: Int): File? {
+        val h = find(hash) ?: return null
+        val ti = h.torrentFile() ?: return null
+        val fs = ti.files()
+        val from = abs(h, fs, index)
+        if (!from.exists()) return null
+        val back = fs.filePath(index).takeIf { !it.startsWith("/") } ?: from.name
+        val savePrivate = uk.jj.swarm.Store.isPrivate(app, File(h.savePath()))
+        // A torrent saved in a public folder keeps its other files there; this one alone moves into private storage.
+        val dest = if (savePrivate) File(h.savePath(), back) else uk.jj.swarm.Store.freeName(File(baseDirPrivate(), back).parentFile!!.apply { mkdirs() }, File(back).name)
+        h.renameFile(index, if (savePrivate) back else dest.absolutePath)
+        if (!waitMoved(from, dest, 600)) return null
+        if (savePrivate) { renamed[hash]?.remove(index); db.forgetOrigin(hash, index) }
+        else { renamed.getOrPut(hash) { ConcurrentHashMap() }[index] = dest.absolutePath; db.setMoved(hash, index, back, dest.absolutePath) }
+        db.movePath(from.absolutePath, dest.absolutePath)
+        uk.jj.swarm.Store.unindex(app, listOf(from.absolutePath))
+        uk.jj.swarm.Store.pruneEmpty(app, from.parentFile)
+        return dest
+    }
+
+    /**
+     * Deletes one file of a torrent and leaves no trace of it. The torrent stops fetching it and stops sharing (it can't
+     * share a file that is gone). If nothing else of the torrent is wanted, the whole torrent goes, as with Delete.
+     */
+    fun deleteFile(hash: String, index: Int) {
+        val h = find(hash) ?: return
+        val ti = h.torrentFile() ?: return
+        val fs = ti.files()
+        val f = abs(h, fs, index)
+        val others = (0 until fs.numFiles()).any { it != index && !fs.padFileAt(it) && h.filePriority(it) != Priority.IGNORE }
+        if (!others) { remove(hash, true); return }
+        h.filePriority(index, Priority.IGNORE)
+        reg[hash]?.let { if (it.completed) { it.seedDone = true; it.forceSeed = false; db.saveTorrent(it) } }
+        db.forgetOrigin(hash, index); renamed[hash]?.remove(index)
+        uk.jj.swarm.Store.wipe(app, listOf(f))
+    }
+
+    private fun baseDirPrivate(): File = uk.jj.swarm.Store.privateRoot(app)
+
+    /**
+     * Moves every torrent kept in a public folder (such as Download/Swarm) into Swarm's private storage and takes its
+     * files out of the gallery. Files you added to the gallery yourself stay there. Returns how many torrents moved.
+     */
+    fun makeAllPrivate(): Int {
+        var n = 0
+        val oldBase = File(Prefs.baseDir).absolutePath
+        for (row in reg.values) {
+            val h = find(row.hash) ?: continue
+            val save = h.savePath() ?: continue
+            if (uk.jj.swarm.Store.isPrivate(app, File(save))) continue
+            val rel = if (save.startsWith(oldBase)) save.removePrefix(oldBase).trimStart('/') else File(save).name
+            val target = File(baseDirPrivate(), rel).apply { mkdirs() }
+            val before = allFiles(row.hash).filter { it.absolutePath.startsWith(save) }.map { it.absolutePath }
+            h.moveStorage(target.absolutePath)
+            // The gallery forgets them once they have moved.
+            Thread { var w = 0; while (w < 600 && before.any { File(it).exists() }) { Thread.sleep(500); w++ }; uk.jj.swarm.Store.unindex(app, before); before.forEach { db.movePath(it, it.replaceFirst(save, target.absolutePath)) }; uk.jj.swarm.Store.pruneEmpty(app, File(save)) }.start()
+            n++
+        }
+        return n
     }
 
     fun saveState() { try { File(app.filesDir, "session.state").writeBytes(sm.saveState()) } catch (t: Throwable) { } }
@@ -686,11 +823,30 @@ object Engine {
     fun pauseAll() { for (r in reg.values) if (!r.completed) { r.userPaused = true; db.saveTorrent(r) } }
     fun resumeAll() { for (r in reg.values) if (r.userPaused) { r.userPaused = false; db.saveTorrent(r) }; TorrentService.sync(app, true) }
 
+    /**
+     * Removes a torrent. With [deleteFiles], everything it downloaded goes too and leaves no trace: the files (wherever
+     * they are, the gallery included), the half-finished pieces file, their entries and thumbnails in the phone's media
+     * list, Swarm's play positions for them, and the folders they leave empty.
+     */
     fun remove(hash: String, deleteFiles: Boolean) {
         val h = find(hash)
-        reg.remove(hash); db.deleteTorrent(hash); perTorrentHistory.remove(hash); PieceCache.forget(hash)
-        for (ext in listOf("resume", "magnet", "torrent")) File(resumeDir, "$hash.$ext").delete()
-        try { if (h != null) { if (deleteFiles) sm.remove(h, SessionHandle.DELETE_FILES) else sm.remove(h) } } catch (t: Throwable) { Log.w(TAG, "remove", t) }
+        val files = if (deleteFiles) allFiles(hash) else emptyList()
+        val save = try { h?.savePath() } catch (t: Throwable) { null }
+        reg.remove(hash); db.deleteTorrent(hash); perTorrentHistory.remove(hash); PieceCache.forget(hash); pendingFiles.remove(hash); db.forgetOrigins(hash); renamed.remove(hash)
+        for (ext in listOf("resume", "magnet", "torrent", "only")) File(resumeDir, "$hash.$ext").delete()
+        try {
+            if (h != null) { if (deleteFiles) sm.remove(h, SessionHandle.DELETE_FILES.or_(SessionHandle.DELETE_PARTFILE)) else sm.remove(h) }
+        } catch (t: Throwable) { Log.w(TAG, "remove", t) }
+        if (deleteFiles) {
+            db.forgetPaths(files.map { it.absolutePath })
+            val parts = if (save != null) listOf(File(save, ".$hash.parts")) else emptyList()
+            // libtorrent deletes in the background; give it a moment, then sweep up whatever is left.
+            Thread {
+                var w = 0
+                while (w < 50 && files.any { it.exists() }) { Thread.sleep(100); w++ }
+                try { uk.jj.swarm.Store.wipe(app, files + parts) } catch (t: Throwable) { Log.w(TAG, "wipe", t) }
+            }.start()
+        }
     }
 
     fun magnetOf(hash: String): String = try { find(hash)?.makeMagnetUri() ?: Magnet.build(hash, reg[hash]?.name) } catch (t: Throwable) { Magnet.build(hash, reg[hash]?.name) }
@@ -744,7 +900,7 @@ object Engine {
     fun filePath(hash: String, index: Int): File? {
         val h = find(hash) ?: return null
         val ti = h.torrentFile() ?: return null
-        return File(h.savePath(), ti.files().filePath(index))
+        return abs(h, ti.files(), index)
     }
 
     // ------------------------------------------------------------------ streaming support
@@ -759,7 +915,7 @@ object Engine {
             if (h.filePriority(index) == Priority.IGNORE || h.filePriority(index) == Priority.TOP_PRIORITY) h.filePriority(index, Priority.DEFAULT)
             h.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         } catch (t: Throwable) { }
-        val info = StreamInfo(hash, index, File(h.savePath(), fs.filePath(index)), fs.fileSize(index), fs.fileOffset(index), ti.pieceLength(), ti.numPieces())
+        val info = StreamInfo(hash, index, abs(h, fs, index), fs.fileSize(index), fs.fileOffset(index), ti.pieceLength(), ti.numPieces())
         // A player reads the start of a file and then, for most films, an index kept at the very end. Ask for both
         // straight away so the end is already on its way while the start is being read.
         val cache = PieceCache.of(info)
@@ -801,9 +957,8 @@ object Engine {
             val h = find(row.hash) ?: continue
             val ti = try { h.torrentFile() } catch (t: Throwable) { null } ?: continue
             val fs = ti.files()
-            val base = h.savePath() ?: continue
             for (i in 0 until fs.numFiles()) {
-                val f = File(base, fs.filePath(i))
+                val f = abs(h, fs, i)
                 val p = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
                 if (p == want) return if (fileComplete(row.hash, i)) null else row.hash to i
             }

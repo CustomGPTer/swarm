@@ -160,6 +160,7 @@ object Help {
             ),
             h("Deleting"),
             p("When you delete, Swarm asks whether to delete the downloaded files too. Leave the box unticked to keep the files and just remove the torrent from the list."),
+            p("With the files ticked, nothing is left behind: the files go wherever they are (your gallery included), along with their gallery thumbnails, the half-finished pieces, where you stopped watching, and any folders left empty."),
             go("Open the Torrents tab", "home", 0),
         )),
 
@@ -356,14 +357,23 @@ object Help {
         )),
 
         HelpTopic("media", Icons.Filled.OndemandVideo, "Video and Music tabs", "Playing what you have downloaded", listOf(
-            p("These two tabs list the video and audio files on your phone, including finished downloads. Tap one to play it in Swarm's own player."),
+            p("The Video tab lists the videos you downloaded with Swarm. The Music tab lists the music on your phone, plus the audio you downloaded. Tap one to play it in Swarm's own player."),
             p("Videos still downloading are at the top of the Video tab, under Downloading now. Tap one to start watching straight away. You do not have to wait for it to finish."),
+            h("Private, or in your gallery"),
+            p("Downloads are private to start with. They are kept inside Swarm, where your gallery, music apps and other apps can't see them. The Video tab has two lists: In Swarm for private videos, and In Gallery for the ones you have added to your gallery."),
+            points(
+                "⋮ then Add to Gallery" to "Moves the video into Movies/Swarm, where your gallery shows it. The torrent carries on sharing it from there.",
+                "⋮ then Make private" to "Takes it out of your gallery and back into Swarm.",
+                "⋮ then Share" to "Sends it to another app without putting it in your gallery.",
+                "⋮ then Delete" to "Deletes it from the phone with nothing left behind, gallery and thumbnails included. If it was the only thing in its torrent, the torrent goes too.",
+            ),
+            p("Private downloads are deleted if you uninstall Swarm, so add anything you want to keep to your gallery first. To keep downloads in a public folder instead, turn off Keep downloads private in Settings."),
             points(
                 "Video player" to "Tap the screen for the controls. It remembers where you stopped.",
                 "Music player" to "Keeps playing when you leave Swarm or turn the screen off, with controls in the notification.",
                 "Open in another app" to "On a torrent's Files tab, press and hold a file.",
             ),
-            p("The first time, Swarm asks for permission to see your videos and music. Without it these tabs stay empty."),
+            p("The first time, Swarm asks for permission to see the music on your phone. Without it the Music tab only shows what you downloaded."),
         )),
 
         HelpTopic("seeding", Icons.Filled.Upload, "Seeding: giving back", "What Swarm uploads, and how to control it", listOf(
@@ -416,7 +426,9 @@ object Help {
             ),
             h("Others"),
             points(
-                "Default Download Folder" to "Where files are saved. It starts as a folder called Swarm inside Download.",
+                "Keep downloads private" to "On to start with. Downloads stay inside Swarm, out of your gallery and other apps, until you add one to your gallery from the Video tab.",
+                "Make older downloads private" to "Moves downloads saved before 1.5.1, in Download/Swarm, into Swarm's private storage and out of your gallery.",
+                "Default Download Folder" to "Shows when Keep downloads private is off. Where files are saved: a folder called Swarm inside Download to start with.",
                 "File access" to "Android's permission to save there. If it says Off, tap it and allow it.",
                 "Sort into folders" to "Puts downloads into Movies, TV, Music, Books, Pictures, Software, Games, Archives or Other, going by the files inside.",
                 "Incoming Port" to "Leave at 0 unless you know you need a particular one.",

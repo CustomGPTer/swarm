@@ -187,7 +187,15 @@ fun SettingsScreen(nav: NavHostController) {
             NumberRow("Connection limit", "maxConnections", 200, "", "200", "The most peers Swarm connects to in total. Lower it if your Wi-Fi struggles.", 2000)
 
             SectionTitle(Icons.Filled.Folder, "Others")
-            TextRow("Default Download Folder", "baseDir", Prefs.defaultBase, "Full path of the folder downloads are saved in.", display = { it.trimEnd('/').substringAfterLast('/') })
+            var priv by remember { mutableStateOf(Prefs.privateDownloads) }
+            var moving by remember { mutableStateOf(false) }
+            SwitchRow("Keep downloads private", "privateDownloads", true, "Downloads stay inside Swarm, out of your gallery and other apps, until you add one to your gallery from the Video tab. Private downloads are deleted if Swarm is uninstalled.") { priv = it }
+            if (priv) ValueRow("Make older downloads private", "", "Moves downloads saved before this into Swarm's private storage and takes them out of your gallery. Videos you added to the gallery yourself stay there.") { moving = true }
+            else TextRow("Default Download Folder", "baseDir", Prefs.defaultBase, "Full path of the folder downloads are saved in.", display = { it.trimEnd('/').substringAfterLast('/') })
+            if (moving) ChoiceDialog("Make older downloads private?", "Cancel", "Move them", { moving = false }, {
+                moving = false
+                scope.launch(Dispatchers.IO) { val n = uk.jj.swarm.engine.Engine.makeAllPrivate(); Ui.say(if (n == 0) "All your downloads are already private" else "Moving $n torrent${if (n == 1) "" else "s"} into private storage. Big files can take a minute.") }
+            }) { Text("Torrents keep downloading and sharing while they move. Files left behind by torrents you removed earlier stay where they are; delete or move them from the Video tab.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
             if (!allFiles) ValueRow("File access", "Off", "Needed to save into Download and to sort files. Tap to allow.") { askAllFiles(ctx); allFiles = hasAllFiles() }
             SwitchRow("Sort into folders", "autoSort", true, "Downloads go into Movies, TV, Music, Books, Pictures, Software, Games, Archives or Other inside the download folder")
             NumberRow("Incoming Port", "port", 0, "", "0", "The port other peers connect to. 0 lets Swarm pick one. Use 1024 to 65535.", 65535)

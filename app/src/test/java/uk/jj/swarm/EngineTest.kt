@@ -49,7 +49,7 @@ class EngineTest {
         val tmp = Files.createTempDirectory("swarmtest").toFile()
         val base = File(tmp, "Download/Swarm")
         Prefs.init(ctx)
-        Prefs.setS("baseDir", base.absolutePath); Prefs.setB("wifiOnly", false); Prefs.setI("vpnMode", 0); Prefs.setB("addTrackers", false); Prefs.setI("seedMode", 0)
+        Prefs.setS("baseDir", base.absolutePath); Prefs.setB("privateDownloads", false); Prefs.setB("wifiOnly", false); Prefs.setI("vpnMode", 0); Prefs.setB("addTrackers", false); Prefs.setI("seedMode", 0)
 
         // --- the other side: a torrent made from a folder, being seeded
         val folder = File(tmp, "seed/My.Film.2020.1080p.WEB-DL").apply { mkdirs() }
@@ -195,6 +195,37 @@ class EngineTest {
         assertFalse(File(ctx.filesDir, "resume/$hash.only").exists())
         println("CP choose files OK")
         Engine.remove(hash, true)
+        waitFor("third removed", 15) { !Engine.has(hash) && Engine.find(hash) == null }
+
+        // 1.5.1: private by default, Add to Gallery, Make private, and Delete leaving nothing behind
+        Prefs.setB("privateDownloads", true)
+        val priv = Store.privateRoot(ctx)
+        assertEquals(hash, Engine.addMagnet(magnet, "test"))
+        waitFor("private download complete", 90) { Engine.torrents.value.firstOrNull { it.hash == hash }?.completed == true }
+        waitFor("sorted privately", 20) { Engine.torrents.value.first { it.hash == hash }.savePath.let { it.startsWith(priv.absolutePath) && it.endsWith("/Movies") } }
+        val pf = Engine.allFiles(hash).first { it.name.endsWith(".mkv") }
+        waitFor("private file in place", 20) { pf.exists() && pf.length() == data.size.toLong() }
+        assertTrue("saved privately: $pf", pf.absolutePath.startsWith(priv.absolutePath))
+        val vIdx = Engine.locate(pf.absolutePath)!!.second
+        Db.get(ctx).savePosition(pf.absolutePath, 5000, 10000)
+        val gal = Engine.toGallery(hash, vIdx)
+        assertNotNull("added to gallery", gal)
+        println("gallery file $gal")
+        assertTrue(gal!!.absolutePath.contains("/Swarm/") && !Store.isPrivate(ctx, gal) && gal.length() == data.size.toLong() && !pf.exists())
+        assertEquals(5000L, Db.get(ctx).position(gal.absolutePath))
+        assertEquals(gal.absolutePath, Engine.allFiles(hash).first { it.name.endsWith(".mkv") }.absolutePath)
+        val back = Engine.toPrivate(hash, vIdx)
+        assertNotNull("made private", back)
+        assertTrue(back!!.absolutePath.startsWith(priv.absolutePath) && back.length() == data.size.toLong() && !gal.exists())
+        assertEquals(back.absolutePath, pf.absolutePath)
+        val g2 = Engine.toGallery(hash, vIdx)!!
+        Db.get(ctx).savePosition(g2.absolutePath, 7000, 10000)
+        Engine.remove(hash, true)
+        waitFor("everything gone", 20) { !g2.exists() && priv.walkTopDown().none { it.isFile && it.name != ".nomedia" } }
+        assertEquals(0L, Db.get(ctx).position(g2.absolutePath))
+        waitFor("no empty Swarm folder left in the gallery", 10) { !g2.parentFile!!.exists() }
+        waitFor("no private folders left", 10) { priv.walkTopDown().none { it.isDirectory && it != priv } }
+        println("CP private gallery delete OK")
         println("ENGINE TEST OK ${h == null}"); System.out.flush()
         } finally {
             try { seeder.stop() } catch (t: Throwable) { t.printStackTrace() }

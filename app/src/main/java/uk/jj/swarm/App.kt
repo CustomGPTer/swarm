@@ -147,6 +147,15 @@ object Actions {
         }
     }
 
+    /** Shares a downloaded file with another app, without it ever going into the gallery. */
+    fun shareFile(ctx: Context, file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(ctx, "uk.jj.swarm.files", file)
+            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(Kind.ext(file.name)) ?: "*/*"
+            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) { Toast.makeText(ctx, "Could not share this file", Toast.LENGTH_SHORT).show() }
+    }
+
     fun openExternal(ctx: Context, file: File) {
         try {
             val uri = FileProvider.getUriForFile(ctx, "uk.jj.swarm.files", file)
