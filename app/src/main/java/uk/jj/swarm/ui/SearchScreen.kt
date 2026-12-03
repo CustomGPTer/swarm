@@ -174,12 +174,12 @@ fun SearchScreen(nav: NavHostController, openMenu: () -> Unit) {
                     HitRow(h.title, h.source, h.size, s.seeders(h), s.leechers(h), h.published, h.note, h.hash?.let { Engine.has(it) } == true,
                         english = s.english[h.title], badge = badge,
                         onClick = { Ui.hit = h; Ui.hitEnglish = s.english[h.title]; s.files = null; nav.navigate("result") },
-                        onDownload = { if (badge == 2) confirm = h else scope.launch { Ui.say(Actions.addHit(ctx, h)) } })
+                        onDownload = { if (badge == 2) confirm = h else scope.launch { Actions.addHitAndSay(ctx, h) } })
                 }
             }
         }
     }
-    confirm?.let { h -> RiskyDialog(h, null, { confirm = null }) { confirm = null; scope.launch { Ui.say(Actions.addHit(ctx, h)) } } }
+    confirm?.let { h -> RiskyDialog(h, null, { confirm = null }) { confirm = null; scope.launch { Actions.addHitAndSay(ctx, h) } } }
 }
 
 /** Adds a saved search with the filters in use, unless the same words are already being watched. */
@@ -301,8 +301,11 @@ fun RiskPill(level: Int) {
 fun ResultScreen(nav: NavHostController) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val h = Ui.hit
-    if (h == null) { BackPage("Result", { nav.popBackStack() }) { EmptyState("Nothing to show.", "") }; return }
+    val h0 = Ui.hit
+    if (h0 == null) { BackPage("Result", { nav.popBackStack() }) { EmptyState("Nothing to show.", "") }; return }
+    // A site that only gives a .torrent link often has the info-hash in that link: use it, so peers can be asked.
+    val h = remember(h0.key) { if (h0.hash == null) h0.torrentUrl?.let { uk.jj.swarm.search.SiteReader.hashInUrl(it) }?.let { h0.copy(hash = it) } ?: h0 else h0 }
+    var adding by remember { mutableStateOf(false) }
     var files by remember { mutableStateOf(SearchState.files) }
     var peeking by remember { mutableStateOf(false) }
     var peekFailed by remember { mutableStateOf(false) }
@@ -333,7 +336,8 @@ fun ResultScreen(nav: NavHostController) {
     val size = if (h.size > 0) h.size else files?.sumOf { it.second } ?: -1
     val risk = if (Prefs.safety) Safety.assess(h.title, size, seeders, files) else Safety.Risk(0, emptyList())
     val picked = chosen?.takeIf { c -> files != null && c.size < files!!.size }
-    fun download() { scope.launch { val m = Actions.addHit(ctx, h, picked); Ui.say(m); if (m.startsWith("Added") || m.startsWith("Already")) added = true } }
+    fun download() { adding = true; scope.launch { val m = Actions.addHit(ctx, h, picked); adding = false
+        if (m.startsWith("Added") || m.startsWith("Already")) { added = true; Ui.say(m, Actions.lastAdded) } else Ui.say(m) } }
 
     BackPage("Details", { nav.popBackStack() }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -349,9 +353,9 @@ fun ResultScreen(nav: NavHostController) {
                 risk.reasons.forEach { Banner((if (risk.level == 2) "Warning: " else "Check: ") + it, if (risk.level == 2) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer, if (risk.level == 2) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer) }
             }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { if (risk.level == 2) confirm = true else download() }, enabled = !added && chosen?.isEmpty() != true, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f)) {
-                    Icon(if (added) Icons.Filled.Check else Icons.Filled.Download, null); Spacer(Modifier.width(6.dp))
-                    Text(when { added -> "In Torrents"; picked != null -> "Download ${picked.size} of ${files!!.size}"; else -> "Download" }, maxLines = 1)
+                Button(onClick = { if (risk.level == 2) confirm = true else download() }, enabled = !added && !adding && chosen?.isEmpty() != true, shape = RoundedCornerShape(24.dp), modifier = Modifier.weight(1f)) {
+                    if (adding) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(if (added) Icons.Filled.Check else Icons.Filled.Download, null); Spacer(Modifier.width(6.dp))
+                    Text(when { adding -> "Getting the link…"; added -> "In Torrents"; picked != null -> "Download ${picked.size} of ${files!!.size}"; else -> "Download" }, maxLines = 1)
                 }
                 if (magnet != null) FilledTonalIconButton(onClick = { Actions.copy(ctx, magnet, "Magnet link copied") }) { Icon(Icons.Filled.ContentCopy, "Copy magnet link") }
                 if (magnet != null) FilledTonalIconButton(onClick = { Actions.share(ctx, magnet) }) { Icon(Icons.Filled.Share, "Share") }
@@ -391,7 +395,12 @@ fun ResultScreen(nav: NavHostController) {
                 peeking -> Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Asking the swarm for the file list…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 h.pageOnly -> Text("This source keeps the download link on the result's own page. Tap Download and Swarm fetches it, or opens the page for you to tap the link.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
                 peekFailed -> Text("No peer answered in time, so the file list is not known. It will appear after you download.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
-                else -> Text("The file list is fetched from other peers. It needs a connection that Swarm is allowed to use.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
+                else -> Text(when {
+                    magnet == null -> "This source only gives a .torrent file, so the file list shows once the download has started."
+                    !Engine.ready.value -> "The torrent engine is still starting. Go back and open this again in a moment to see the file list."
+                    Engine.blocked.value != null -> "The file list is fetched from other peers, which can't be reached right now: ${Engine.blocked.value!!.replaceFirstChar { it.lowercase() }}."
+                    else -> "The file list is fetched from other peers, which needs a connection. Check you are online."
+                }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
             }
         }
     }
@@ -467,9 +476,9 @@ fun DhtScreen(nav: NavHostController, openMenu: () -> Unit) {
                         SearchState.files = list.takeIf { it.isNotEmpty() && r.nfiles <= 40 }
                         nav.navigate("result")
                     },
-                    onDownload = { if (badge == 2) confirm = hit to list else scope.launch { Ui.say(Actions.addHit(ctx, hit)) } })
+                    onDownload = { if (badge == 2) confirm = hit to list else scope.launch { Actions.addHitAndSay(ctx, hit) } })
             }
         }
     }
-    confirm?.let { (h, l) -> RiskyDialog(h, l.takeIf { it.isNotEmpty() }, { confirm = null }) { confirm = null; scope.launch { Ui.say(Actions.addHit(ctx, h)) } } }
+    confirm?.let { (h, l) -> RiskyDialog(h, l.takeIf { it.isNotEmpty() }, { confirm = null }) { confirm = null; scope.launch { Actions.addHitAndSay(ctx, h) } } }
 }

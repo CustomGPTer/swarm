@@ -172,6 +172,20 @@ class LogicTest {
         assertEquals(12, hits[1].seeders); assertEquals(3, hits[1].leechers)
     }
 
+    @Test fun torrentLinkOnlyGivesHash() {
+        // LimeTorrents-style: no magnet, only a .torrent link on a mirror with the info-hash in its address.
+        val up = H1.uppercase()
+        val html = """<html><body><table class=table2><tr><th>Torrent Name</th><th>Added</th><th>Size</th><th>Seed</th><th>Leech</th></tr>
+          <tr><td><div class=tt-name><a href="http://itorrents.org/torrent/$up.torrent?title=Avs-Document-Converter" rel=nofollow class=csprite_dl14></a><a href="/Avs-Document-Converter-torrent-1.html">Avs Document Converter V 2.1</a></div></td><td>3 days ago - in Software</td><td>40.2 MB</td><td>15</td><td>2</td></tr>
+          <tr><td><div class=tt-name><a href="http://itorrents.org/torrent/${H2.uppercase()}.torrent?title=Other" rel=nofollow class=csprite_dl14></a><a href="/Other-Program-torrent-2.html">Other Program Portable 2026</a></div></td><td>5 days ago - in Software</td><td>12 MB</td><td>4</td><td>1</td></tr>
+          </table></body></html>"""
+        val hits = SiteReader.parse(html, "https://www.limetorrents.lol/search/all/avs/", "Lime", 1_800_000_000_000L)
+        assertEquals(2, hits.size)
+        assertEquals(H1, hits[0].hash)
+        assertEquals(H1, SiteReader.hashInUrl("http://itorrents.org/torrent/$up.torrent?title=x"))
+        assertEquals(null, SiteReader.hashInUrl("https://example.org/dl/2.torrent"))
+    }
+
     @Test fun divLayoutWithClasses() {
         val html = """<body><ul class=results>
           <li><div class=name><a href="/item/9">An Open Movie (2008)</a></div><span class="size">1.2 GiB</span>

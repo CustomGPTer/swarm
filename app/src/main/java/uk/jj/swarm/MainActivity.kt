@@ -102,7 +102,15 @@ fun Root() {
     val nav = rememberNavController()
     val snack = remember { SnackbarHostState() }
     val msg by Ui.message.collectAsState()
-    LaunchedEffect(msg) { msg?.let { Ui.message.value = null; snack.currentSnackbarData?.dismiss(); snack.showSnackbar(it, duration = SnackbarDuration.Short) } }
+    LaunchedEffect(msg) {
+        msg?.let {
+            val opens = Ui.messageOpens; Ui.messageOpens = null
+            Ui.message.value = null; snack.currentSnackbarData?.dismiss()
+            val r = snack.showSnackbar(it, actionLabel = if (opens != null) "View" else null, withDismissAction = opens != null,
+                duration = if (opens != null) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed && opens != null) Ui.openHash.value = opens
+        }
+    }
     val open by Ui.openHash.collectAsState()
     LaunchedEffect(open) { open?.let { Ui.openHash.value = null; nav.navigate("detail/$it") } }
     val go by Ui.go.collectAsState()

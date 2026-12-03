@@ -103,6 +103,9 @@ object SiteReader {
 
     private val HASH_IN_URL = Regex("(?<![0-9a-fA-F])([0-9a-fA-F]{40})(?![0-9a-fA-F])")
 
+    /** The 40-character info-hash in a web address, if it has one (for example itorrents.org/torrent/<hash>.torrent). */
+    fun hashInUrl(url: String): String? = HASH_IN_URL.find(url.substringAfter("://").substringAfter('/', ""))?.groupValues?.get(1)?.lowercase()
+
     private fun hashOf(a: Element): String? = HASH_IN_URL.find(a.absUrl("href").substringAfter("://").substringAfter('/', ""))?.groupValues?.get(1)?.lowercase()
 
     /**
@@ -148,7 +151,9 @@ object SiteReader {
             }
             val magnet = links.firstOrNull { it.attr("href").startsWith("magnet:", true) }?.attr("href")
             val torrent = links.firstOrNull { isTorrentLink(it) }?.absUrl("href")?.takeIf { it.isNotEmpty() }
-            val hash = magnet?.let { Magnet.hash(it) }
+            // Many sites (LimeTorrents, for one) give only a .torrent link, often on a mirror such as itorrents.org that
+            // some networks block. Its address usually holds the info-hash, which is all a magnet link needs.
+            val hash = magnet?.let { Magnet.hash(it) } ?: torrent?.let { hashInUrl(it) }
             val title = pickTitle(row, links, magnet) ?: continue
             val (s, l) = seedLeech(row, text)
             val page = row.select("a[href]").firstOrNull { a -> a !in links && a.absUrl("href").startsWith("http") && a.text().trim().length >= 8 }?.absUrl("href")
@@ -259,7 +264,7 @@ object SiteReader {
         val magnet = links.firstOrNull { it.attr("href").startsWith("magnet:", true) }?.attr("href")
         val torrent = links.firstOrNull { isTorrentLink(it) }?.absUrl("href")?.takeIf { it.isNotEmpty() }
             ?: body.select("a[href]").firstOrNull { a -> val h = a.attr("href"); val t = a.text(); h.contains("download", true) && (h.contains("torrent", true) || t.contains("torrent", true)) }?.absUrl("href")?.takeIf { it.startsWith("http") }
-        val urlHash = HASH_IN_URL.find(pageUrl.substringAfter("://").substringAfter('/', ""))?.groupValues?.get(1)?.lowercase()
+        val urlHash = hashInUrl(pageUrl) ?: torrent?.let { hashInUrl(it) }
         if (magnet == null && torrent == null && urlHash == null) return null
         val text = body.text()
         val sizeLabel = Regex("(?i)(?:total\\s+)?size\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?\\s*(?:bytes|[KMGT]i?B))").find(text)?.groupValues?.get(1)
