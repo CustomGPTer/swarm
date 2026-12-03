@@ -67,6 +67,8 @@ object Prefs {
     // DHT crawler: 0 off, 1 charging + Wi-Fi and while open, 2 only while open, 3 always
     val crawlMode get() = getI("crawlMode", 1)
     val indexMax get() = getI("indexMax", 300_000)
+    /** How many DHT nodes the crawler keeps in touch with, as a step on the slider (see [Dht.levels]). 2 (Normal) is the amount used before the slider. */
+    val dhtLevel get() = getI("dhtLevel", 2).coerceIn(0, Dht.levels.size - 1)
 
     // Players
     val bgVideo get() = getB("bgVideo", false)
@@ -75,7 +77,17 @@ object Prefs {
     val onboarded get() = getB("onboarded", false)
     val blocklistUrl get() = getS("blocklistUrl", "")
 
-    const val DEFAULT_TRACKERS = """udp://tracker.opentrackr.org:1337/announce
+    /** Steps on the speed-limit sliders, in KB/s. 0 is no limit and sits at the right-hand end. */
+    val speedSteps = intArrayOf(50, 100, 250, 500, 750, 1024, 2048, 3072, 5120, 7680, 10240, 15360, 20480, 30720, 51200, 0)
+
+    fun speedStepOf(kb: Int): Int {
+        if (kb <= 0) return speedSteps.size - 1
+        var best = 0
+        for (i in 0 until speedSteps.size - 1) if (kotlin.math.abs(speedSteps[i] - kb) < kotlin.math.abs(speedSteps[best] - kb)) best = i
+        return best
+    }
+
+    const val DEFAULT_TRACKERS ="""udp://tracker.opentrackr.org:1337/announce
 udp://open.stealth.si:80/announce
 udp://tracker.torrent.eu.org:451/announce
 udp://open.tracker.cl:1337/announce
@@ -100,4 +112,29 @@ udp://explodie.org:6969/announce"""
         }
         theme.value = sp.getInt("theme", 0)
     }
+}
+
+/**
+ * The steps on the "DHT nodes" slider. More nodes means the crawler samples more of the DHT, so the index grows
+ * faster, at the cost of more data, more battery and a busier phone.
+ *  - [nodes]: how many DHT nodes the crawler keeps on its list to ask (it learns them from the nodes it asks)
+ *  - [perSecond]: how many nodes it asks for samples each second
+ *  - [fetchers]: how many torrents' details it fetches at once
+ *  - [dhtKb]: the DHT's own upload cap, KB/s
+ */
+object Dht {
+    data class Level(val nodes: Int, val perSecond: Int, val fetchers: Int, val dhtKb: Int, val name: String)
+    val levels = listOf(
+        Level(300, 6, 6, 20, "Light"),
+        Level(1_000, 16, 16, 30, "Low"),
+        Level(1_500, 24, 24, 40, "Normal"),
+        Level(5_000, 48, 32, 80, "More"),
+        Level(15_000, 96, 40, 160, "Lots"),
+        Level(40_000, 160, 48, 300, "Maximum"),
+    )
+    val now: Level get() = levels[Prefs.dhtLevel]
+    val maxFetchers: Int get() = levels.maxOf { it.fetchers }
+
+    /** Well-known starting points on the DHT. More than libtorrent's default list, so it joins faster and wider. */
+    const val BOOTSTRAP = "router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.libtorrent.org:25401,dht.aelitis.com:6881,router.bitcomet.com:6881"
 }

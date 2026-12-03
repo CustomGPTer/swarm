@@ -248,7 +248,13 @@ object Engine {
         sp.connectionsLimit(Prefs.maxConnections)
         sp.alertQueueSize(10000)
         // The DHT's own speed cap is 8 KB/s by default, which starves the crawler's look-ups. This is a ceiling, not a target.
-        sp.setInteger(settings_pack.int_types.dht_upload_rate_limit.swigValue(), 40000)
+        val dht = uk.jj.swarm.Dht.now
+        sp.setInteger(settings_pack.int_types.dht_upload_rate_limit.swigValue(), dht.dhtKb * 1000)
+        sp.setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), uk.jj.swarm.Dht.BOOTSTRAP)
+        // A larger routing table (bigger buckets near this node) on the higher DHT steps: more nodes held, more of the DHT seen.
+        sp.setBoolean(settings_pack.bool_types.dht_extended_routing_table.swigValue(), Prefs.dhtLevel >= 3)
+        // Ask more nodes at once on each lookup on the higher steps. libtorrent's default is 5.
+        sp.setInteger(settings_pack.int_types.dht_search_branching.swigValue(), if (Prefs.dhtLevel >= 3) 10 else 5)
         val mask = Alert.STATUS_NOTIFICATION.or_(Alert.ERROR_NOTIFICATION).or_(Alert.STORAGE_NOTIFICATION)
             .or_(Alert.DHT_NOTIFICATION).or_(Alert.DHT_OPERATION_NOTIFICATION)
         sp.setInteger(settings_pack.int_types.alert_mask.swigValue(), mask.to_int())
@@ -498,8 +504,10 @@ object Engine {
 
             val wantRun = !row.userPaused && !(row.completed && (row.seedDone || seedBlocked))
             try {
-                if (wantRun && paused && !auto) h.setFlags(TorrentFlags.AUTO_MANAGED)
-                if (!wantRun && (!paused || auto)) { h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.pause() }
+                // A torrent being watched runs whatever the queue says, so the player is never left waiting for a turn.
+                if (playing.containsKey(row.hash) && !row.completed) { if (auto) h.unsetFlags(TorrentFlags.AUTO_MANAGED); if (paused) h.resume() }
+                else if (wantRun && paused && !auto) h.setFlags(TorrentFlags.AUTO_MANAGED)
+                if (!wantRun && (!paused || auto) && !playing.containsKey(row.hash)) { h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.pause() }
             } catch (t: Throwable) { }
 
             val err = st.errorCode()
@@ -699,6 +707,45 @@ object Engine {
 
     /** How many video players are reading a torrent that is still downloading. The crawler stands aside for them. */
     val streaming = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Torrents a player is reading now. They skip the queue (the active torrent limit) and are never left paused by it. */
+    private val playing = ConcurrentHashMap<String, Int>()
+
+    fun isPlaying(hash: String) = playing.containsKey(hash)
+
+    /** A player has started reading [hash]. Resumes it if it was paused and takes it out of the queue. */
+    fun playBegin(hash: String) {
+        playing.merge(hash, 1, Int::plus)
+        val r = reg[hash]
+        if (r != null && r.userPaused) resume(hash)
+        find(hash)?.let { h -> try { h.unsetFlags(TorrentFlags.AUTO_MANAGED); h.resume() } catch (t: Throwable) { } }
+        hadWork = true
+        TorrentService.sync(app, true)
+    }
+
+    /** The player has closed. The torrent goes back into the ordinary queue. */
+    fun playEnd(hash: String) {
+        val left = playing.computeIfPresent(hash) { _, n -> if (n <= 1) null else n - 1 }
+        if (left == null) find(hash)?.let { h -> try { if (reg[hash]?.userPaused != true) h.setFlags(TorrentFlags.AUTO_MANAGED) } catch (t: Throwable) { } }
+    }
+
+    /** The torrent and file index a path on the phone belongs to, if it is part of a torrent that has not finished. */
+    fun locate(file: File): Pair<String, Int>? {
+        val want = try { file.canonicalPath } catch (e: Exception) { file.absolutePath }
+        for (row in reg.values) {
+            if (row.completed) continue
+            val h = find(row.hash) ?: continue
+            val ti = try { h.torrentFile() } catch (t: Throwable) { null } ?: continue
+            val fs = ti.files()
+            val base = h.savePath() ?: continue
+            for (i in 0 until fs.numFiles()) {
+                val f = File(base, fs.filePath(i))
+                val p = try { f.canonicalPath } catch (e: Exception) { f.absolutePath }
+                if (p == want) return if (fileComplete(row.hash, i)) null else row.hash to i
+            }
+        }
+        return null
+    }
 
     fun havePiece(hash: String, piece: Int): Boolean = try { find(hash)?.havePiece(piece) ?: false } catch (t: Throwable) { false }
 

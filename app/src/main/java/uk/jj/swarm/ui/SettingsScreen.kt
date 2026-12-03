@@ -82,6 +82,53 @@ fun NumberRow(label: String, key: String, default: Int, unit: String, zeroLabel:
     }, confirmButton = { TextButton(onClick = { v = (text.toIntOrNull() ?: 0).coerceIn(0, max); Prefs.setI(key, v); open = false }) { Text("Save") } }, dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } })
 }
 
+/** How a speed step reads on screen: 500 KB/s, 2 MB/s, No limit. */
+fun speedLabel(kb: Int): String = when {
+    kb <= 0 -> "No limit"
+    kb < 1024 -> "$kb KB/s"
+    kb % 1024 == 0 -> "${kb / 1024} MB/s"
+    else -> "%.1f MB/s".format(kb / 1024f)
+}
+
+/** A speed limit on a sliding scale. Small steps at the slow end, bigger ones at the fast end, then No limit. */
+@Composable
+fun SpeedSlider(label: String, key: String, help: String) {
+    val steps = Prefs.speedSteps
+    var pos by remember { mutableFloatStateOf(Prefs.speedStepOf(Prefs.getI(key, 0)).toFloat()) }
+    val kb = steps[pos.toInt().coerceIn(0, steps.size - 1)]
+    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(speedLabel(kb), fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        Text(help, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(value = pos, onValueChange = { pos = Math.round(it).toFloat() }, valueRange = 0f..(steps.size - 1).toFloat(), steps = steps.size - 2,
+            onValueChangeFinished = { Prefs.setI(key, steps[pos.toInt().coerceIn(0, steps.size - 1)]) })
+        Row { Text("Slower", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)); Text("No limit", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** How many DHT nodes the crawler works with, on a sliding scale. */
+@Composable
+fun DhtSlider() {
+    val levels = uk.jj.swarm.Dht.levels
+    var pos by remember { mutableFloatStateOf(Prefs.dhtLevel.toFloat()) }
+    val l = levels[pos.toInt().coerceIn(0, levels.size - 1)]
+    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("DHT nodes", fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text("${l.name} · up to ${"%,d".format(l.nodes)}", fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        Text("More nodes finds torrents for the DHT tab faster. It uses more data and battery, and the phone works harder. Normal is the setting Swarm has always used.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(value = pos, onValueChange = { pos = Math.round(it).toFloat() }, valueRange = 0f..(levels.size - 1).toFloat(), steps = levels.size - 2,
+            onValueChangeFinished = { Prefs.setI("dhtLevel", pos.toInt().coerceIn(0, levels.size - 1)) })
+        Row { Text("Fewer", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)); Text("More", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Text("About ${l.perSecond} nodes asked each second, ${l.fetchers} torrents looked up at once. Both drop while you download or watch.",
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 fun TextRow(label: String, key: String, default: String, help: String, lines: Int = 1, display: (String) -> String = { it }, onSaved: (String) -> Unit = {}) {
     var v by remember { mutableStateOf(Prefs.getS(key, default)) }
@@ -118,8 +165,8 @@ fun SettingsScreen(nav: NavHostController) {
 
             SectionTitle(Icons.Filled.Speed, "Bandwidth")
             SwitchRow("Wifi Networks Only", "wifiOnly", true, "Nothing is downloaded or uploaded on mobile data")
-            NumberRow("Download Limit", "dlLimitKb", 0, "KB/s", "Max", "The fastest Swarm may download. Leave empty for no limit.")
-            NumberRow("Upload Limit", "ulLimitKb", 0, "KB/s", "Max", "The fastest Swarm may upload. Leave empty for no limit.")
+            SpeedSlider("Download speed", "dlLimitKb", "The fastest Swarm may download, for all torrents together. Slide right to the end for no limit.")
+            SpeedSlider("Upload speed", "ulLimitKb", "The fastest Swarm may upload, for all torrents together. Slide right to the end for no limit.")
             NumberRow("Active Torrent Limit", "activeLimit", 0, "", "Off", "How many torrents download at once. The rest wait in a queue. Leave empty for no limit.", 50)
             NumberRow("Connection limit", "maxConnections", 200, "", "200", "The most peers Swarm connects to in total. Lower it if your Wi-Fi struggles.", 2000)
 
@@ -177,6 +224,7 @@ fun SettingsScreen(nav: NavHostController) {
                 Triple(1, "Charging and open", "While Swarm is open, and in the background while charging on Wi-Fi. Recommended."),
                 Triple(2, "Only while open", "Only while you have Swarm on screen. Slowest growth."),
                 Triple(3, "Always", "Whenever Swarm is running. Fastest growth, noticeable battery use."))) { Crawler.want("always", it == 3); Crawler.update() }
+            DhtSlider()
             SwitchRow("Hide adult content", "adultFilter", true, "Torrents with adult names are left out of the index")
             NumberRow("Index size limit", "indexMax", 300000, "torrents", "300000 torrents", "When the index passes this many, the oldest entries are dropped.", 5_000_000)
             ValueRow("Clear the index", if (indexCount >= 0) "%,d".format(indexCount) else "", "Deletes everything the crawler has found") { clearIndex = true }

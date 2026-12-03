@@ -1,4 +1,4 @@
-# Swarm 1.3.1 — torrent app for Android
+# Swarm 1.4 — torrent app for Android
 
 Original app. No ads, no analytics, no accounts. Swarm talks to the BitTorrent network, to the search
 sources you switch on, and to GitHub (at most twice a day) to see whether a newer version is out.
@@ -23,8 +23,8 @@ Website, download and release notes: https://torusapps.com/swarm/
   Tracker. Add your own as a Torznab address (Jackett, Prowlarr) or the address of a site's results page.
 - **DHT tab**: a crawler (BEP 51 sampling plus what the node hears) fetches names and file lists into a
   full-text index kept on the phone. When it runs and how big the index may grow are settings.
-- **Video and Music tabs**: built-in players; music carries on in the background.
-- **Settings**: theme, Wi-Fi only, speed limits, active torrent limit, connection limit, download folder,
+- **Video and Music tabs**: built-in players; videos still downloading are listed first and play straight away; music carries on in the background.
+- **Settings**: theme, Wi-Fi only, download and upload speed sliders, DHT nodes slider, active torrent limit, connection limit, download folder,
   sort into folders, port, public trackers, encryption, seeding (ratio / stop / keep going), VPN warning
   or block, safety checks, adult filter, IP blocklist, Auto-Shutdown, battery saver, scheduled hours,
   only while charging, crawler mode and index size.

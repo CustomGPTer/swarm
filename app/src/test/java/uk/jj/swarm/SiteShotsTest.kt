@@ -22,7 +22,7 @@ import uk.jj.swarm.ui.SearchState
 @Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class SiteShotsTest {
-    companion object { @BeforeClass @JvmStatic fun native() = NativeLib.load() }
+    companion object { @BeforeClass @JvmStatic fun native() { NativeLib.load(); MainActivity.openingOff = true } }
 
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
