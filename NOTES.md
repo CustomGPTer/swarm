@@ -1,9 +1,9 @@
-Swarm 1.5.1: private downloads, and deletes that leave nothing behind.
+Swarm 1.5.2: downloads from LimeTorrents work again.
 
-- Downloads are now private to start with. They are kept inside Swarm, where your gallery, music apps and other apps can't see them, until you add one to your gallery
-- The Video tab lists your Swarm videos in two lists, In Swarm and In Gallery. Each one has a menu: Play, Add to Gallery or Make private, Share, and Delete
-- Delete now leaves nothing behind: the file, its gallery entry and thumbnail, where you stopped watching, and any empty folders. Before, a deleted video could still show in the gallery
-- Settings > Others: Keep downloads private (on to start with), and Make older downloads private to move earlier downloads out of Download/Swarm and your gallery
-- Private downloads are deleted if you uninstall Swarm, so add anything you want to keep to your gallery first
+- LimeTorrents results now download. That site only offers a .torrent file from a mirror that many networks block, so Download used to fail without saying much. Swarm now starts those as magnet links, with no file to fetch
+- The file list and peer counts now show for LimeTorrents results too
+- The Download button shows "Getting the link…" while it works, and "Added to Torrents" stays up longer with a View button that opens the torrent
+- If a source still gives no link, Swarm opens the result's page so you can tap its magnet link
+- The Torrents tab opens on All, so a torrent that finishes in seconds is still easy to find
 
 Installs over the earlier version and keeps everything.
