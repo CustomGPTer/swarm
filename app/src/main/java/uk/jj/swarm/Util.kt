@@ -87,23 +87,96 @@ object Magnet {
 }
 
 object Kind {
-    val VIDEO = setOf("mkv", "mp4", "avi", "mov", "wmv", "m4v", "webm", "ts", "mpg", "mpeg", "flv", "m2ts", "3gp")
-    val AUDIO = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "m4b", "alac")
-    val BOOK = setOf("epub", "mobi", "azw3", "pdf", "cbz", "cbr", "djvu", "fb2")
+    val VIDEO = setOf("mkv", "mp4", "avi", "mov", "wmv", "m4v", "webm", "ts", "mpg", "mpeg", "flv", "m2ts", "3gp", "vob", "rmvb")
+    val AUDIO = setOf("mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "wma", "m4b", "alac", "ape", "dsf", "aiff")
+    val BOOK = setOf("epub", "mobi", "azw3", "azw", "pdf", "cbz", "cbr", "djvu", "fb2", "lit", "doc", "docx", "txt", "rtf")
+    val IMAGE = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "raw", "cr2", "nef", "arw", "dng", "psd", "svg")
+    val ARCHIVE = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst")
+    val SOFTWARE = setOf("exe", "msi", "apk", "xapk", "apks", "dmg", "pkg", "deb", "rpm", "appimage", "iso", "img", "jar")
+    val GAME = setOf("nsp", "xci", "nsz", "pkg", "cia", "3ds", "nds", "gba", "gbc", "gb", "sfc", "smc", "n64", "z64", "wbfs", "wad", "rvz", "cso", "chd", "pbp", "bin", "cue")
     val RISKY = setOf("exe", "scr", "bat", "cmd", "com", "msi", "apk", "vbs", "js", "jar", "lnk", "ps1", "pif", "hta", "wsf", "dmg")
     private val TV = Regex("(?i)(s\\d{1,2}[ ._-]?e\\d{1,3}|\\b\\d{1,2}x\\d{2}\\b|season[ ._-]?\\d+|complete[ ._-]series)")
+    private val GAME_WORDS = Regex("(?i)(\\brepack\\b|fitgirl|dodi|\\bcodex\\b|\\bskidrow\\b|\\bplaza\\b|\\bempress\\b|\\btenoke\\b|\\brune\\b|\\bgog\\b|\\bps[2345]\\b|\\bpsp\\b|\\bxbox\\b|\\bswitch\\b|\\bnsw\\b|\\bwii\\b|\\bnes\\b|\\bsnes\\b|\\bromset\\b|\\broms?\\b|\\bgame of the year\\b|\\bgoty\\b|\\bdlc\\b)")
+
+    /** The type chips used by the filters, in the order they are shown. */
+    val TYPES = listOf("All", "Video", "Audio", "Images", "Books", "Software", "Games", "Archives", "Other")
 
     fun ext(name: String): String = name.substringAfterLast('.', "").lowercase()
     fun isVideo(name: String) = ext(name) in VIDEO
     fun isAudio(name: String) = ext(name) in AUDIO
 
-    /** Folder a finished torrent is sorted into, from its name and biggest file. */
-    fun folder(torrentName: String, biggestFile: String): String {
-        val e = ext(biggestFile)
+    /**
+     * What a torrent mostly is, from its file list when known (the type holding the most bytes wins), else from its name.
+     * Returns one of [TYPES] other than "All".
+     */
+    fun category(title: String, files: List<Pair<String, Long>>?): String {
+        if (!files.isNullOrEmpty()) {
+            val bytes = HashMap<String, Long>()
+            for ((path, size) in files) {
+                val t = typeOfFile(path, title) ?: continue
+                bytes[t] = (bytes[t] ?: 0) + maxOf(size, 1)
+            }
+            val best = bytes.maxByOrNull { it.value }?.key
+            if (best != null) return if ((best == "Software" || best == "Archives") && GAME_WORDS.containsMatchIn(title)) "Games" else best
+        }
+        return categoryOfTitle(title)
+    }
+
+    /** The type of one file, or null for small extras that say nothing (.nfo, .txt beside a video, .srt and so on). */
+    fun typeOfFile(path: String, title: String = ""): String? {
+        val e = ext(path)
         return when {
-            e in VIDEO -> if (TV.containsMatchIn(torrentName) || TV.containsMatchIn(biggestFile)) "TV" else "Movies"
-            e in AUDIO -> "Music"
-            e in BOOK -> "Books"
+            e in VIDEO -> "Video"
+            e in AUDIO -> "Audio"
+            e in IMAGE -> "Images"
+            e in GAME && e !in SOFTWARE && e != "bin" && e != "cue" -> "Games"
+            e == "pkg" || e == "iso" || e == "bin" || e == "cue" -> if (GAME_WORDS.containsMatchIn(title) || GAME_WORDS.containsMatchIn(path)) "Games" else "Software"
+            e in SOFTWARE -> if (GAME_WORDS.containsMatchIn(title)) "Games" else "Software"
+            e in ARCHIVE || Regex("\\.(r\\d{2}|part\\d+\\.rar|\\d{3})$").containsMatchIn(path.lowercase()) -> "Archives"
+            e in BOOK && e != "txt" -> "Books"
+            e in setOf("nfo", "txt", "srt", "ass", "ssa", "sub", "idx", "vtt", "sfv", "md5", "url", "html", "htm", "db", "ini", "log", "cue") -> null
+            else -> "Other"
+        }
+    }
+
+    /** Best guess from the name alone, for search results whose file list is not known yet. */
+    fun categoryOfTitle(title: String): String {
+        val t = title.lowercase()
+        return when {
+            Regex("(1080p|720p|2160p|480p|\\b4k\\b|x264|x265|h\\.?264|h\\.?265|hevc|bluray|blu-ray|web-?dl|webrip|hdtv|dvdrip|hdrip|\\.mkv|\\.mp4|\\.avi|s\\d{2}e\\d{2}|\\bseason\\b)").containsMatchIn(t) -> "Video"
+            GAME_WORDS.containsMatchIn(t) -> "Games"
+            Regex("(flac|\\bmp3\\b|320kbps|\\balbum\\b|discography|\\.m4a|\\bost\\b|\\bsoundtrack\\b|\\b24bit\\b|\\bvinyl\\b)").containsMatchIn(t) -> "Audio"
+            Regex("(epub|mobi|azw3|\\.pdf|\\bebook|\\bcomics?\\b|\\bcbz\\b|\\bcbr\\b|\\bmagazine)").containsMatchIn(t) -> "Books"
+            Regex("(\\bphotos?\\b|\\bwallpapers?\\b|\\bimages?\\b|\\bpictures?\\b|\\.jpe?g\\b|\\.png\\b|\\bstock photo|\\bimageset\\b)").containsMatchIn(t) -> "Images"
+            Regex("(\\.iso\\b|\\blinux\\b|ubuntu|debian|fedora|\\bmint\\b|\\barch\\b|windows|macos|\\bandroid\\b|\\.apk\\b|\\.exe\\b|\\bx64\\b|\\bx86\\b|amd64|arm64|\\bportable\\b|\\bsetup\\b|\\bv\\d+\\.\\d+)").containsMatchIn(t) -> "Software"
+            Regex("(\\.zip\\b|\\.rar\\b|\\.7z\\b|\\.tar)").containsMatchIn(t) -> "Archives"
+            else -> "Other"
+        }
+    }
+
+    /** Video quality from a name: "4K", "1080p", "720p", "SD", or "" when the name does not say. */
+    fun quality(title: String): String {
+        val t = title.lowercase()
+        return when {
+            Regex("(2160p|\\b4k\\b|\\buhd\\b)").containsMatchIn(t) -> "4K"
+            t.contains("1080p") || t.contains("1080i") -> "1080p"
+            t.contains("720p") -> "720p"
+            Regex("(480p|576p|360p|\\bdvdrip\\b|\\bdvd5\\b|\\bdvd9\\b|\\bxvid\\b|\\bsdtv\\b|\\bcam\\b|\\bhdcam\\b|\\btelesync\\b)").containsMatchIn(t) -> "SD"
+            else -> ""
+        }
+    }
+
+    /** Folder a finished torrent is sorted into, from its name and its files. */
+    fun folder(torrentName: String, biggestFile: String, files: List<Pair<String, Long>>? = null): String {
+        val cat = if (!files.isNullOrEmpty()) category(torrentName, files) else typeOfFile(biggestFile, torrentName) ?: categoryOfTitle(torrentName)
+        return when (cat) {
+            "Video" -> if (TV.containsMatchIn(torrentName) || TV.containsMatchIn(biggestFile)) "TV" else "Movies"
+            "Audio" -> "Music"
+            "Books" -> "Books"
+            "Images" -> "Pictures"
+            "Software" -> "Software"
+            "Games" -> "Games"
+            "Archives" -> "Archives"
             else -> "Other"
         }
     }

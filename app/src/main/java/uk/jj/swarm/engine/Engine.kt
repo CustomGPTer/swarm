@@ -174,6 +174,28 @@ object Power {
     }
 }
 
+/** The monthly mobile-data limit (Settings > Bandwidth). Counts what Swarm moves while on mobile data this calendar month. */
+object DataCap {
+    @Volatile private var used = -1L
+    @Volatile private var monthKey = ""
+    private fun month() = java.text.SimpleDateFormat("yyyyMM", java.util.Locale.UK).format(java.util.Date())
+
+    @Synchronized private fun load() {
+        val m = month()
+        if (used >= 0 && m == monthKey) return
+        if (Prefs.getS("capMonth", "") != m) { Prefs.setQuiet("capMonth", m); Prefs.setLQuiet("capUsed", 0) }
+        monthKey = m; used = Prefs.getL("capUsed", 0)
+    }
+
+    /** Bytes used on mobile data so far this month. */
+    fun used(): Long { load(); return used }
+    @Synchronized fun add(bytes: Long) { load(); if (bytes > 0) used += bytes }
+    fun save() { if (used >= 0) Prefs.setLQuiet("capUsed", used) }
+    @Synchronized fun reset() { load(); used = 0; save() }
+    val limitBytes: Long get() = Prefs.dataCapMb.toLong() * 1024 * 1024
+    fun reached(): Boolean = Prefs.dataCapMb > 0 && used() >= limitBytes
+}
+
 object Engine {
     private const val TAG = "Swarm"
     val sm = SessionManager(false)
@@ -182,6 +204,8 @@ object Engine {
     private lateinit var db: Db
     private lateinit var resumeDir: File
     private val reg = ConcurrentHashMap<String, TRow>()
+    /** Files chosen before a download started (paths inside the torrent), applied once the torrent's file list is known. */
+    private val pendingFiles = ConcurrentHashMap<String, Set<String>>()
     private val startedFlag = AtomicBoolean(false)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -294,8 +318,28 @@ object Engine {
 
     fun has(hash: String) = reg.containsKey(hash)
 
-    /** Adds a magnet link. Returns the info-hash, or null if the link is not valid. */
-    fun addMagnet(uri: String, source: String = ""): String? {
+    /** Remembers which files to fetch, for a torrent being added with only some of its files ticked. */
+    private fun choose(hash: String, only: Set<String>?) {
+        if (only.isNullOrEmpty()) return
+        pendingFiles[hash] = only
+        try { File(resumeDir, "$hash.only").writeText(only.joinToString("\n")) } catch (t: Throwable) { }
+    }
+
+    /** Applies a choice of files made before the download started: everything else is set to Don't download. */
+    private fun applyChoice(hash: String, h: TorrentHandle) {
+        val only = pendingFiles[hash] ?: return
+        val ti = h.torrentFile() ?: return
+        try {
+            val fs = ti.files()
+            val prios = Array(fs.numFiles()) { i -> if (fs.filePath(i) in only) Priority.DEFAULT else Priority.IGNORE }
+            if (prios.any { it == Priority.DEFAULT }) h.prioritizeFiles(prios)
+        } catch (t: Throwable) { Log.w(TAG, "choose files", t) }
+        pendingFiles.remove(hash)
+        File(resumeDir, "$hash.only").delete()
+    }
+
+    /** Adds a magnet link. Returns the info-hash, or null if the link is not valid. [only] limits it to those files. */
+    fun addMagnet(uri: String, source: String = "", only: Set<String>? = null): String? {
         return try {
             val p = AddTorrentParams.parseMagnetUri(uri.trim())
             val hash = p.infoHashes.best.toHex()
@@ -306,6 +350,7 @@ object Engine {
             if (Prefs.sequentialDefault) p.flags = p.flags.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             val row = TRow(hash, p.name?.takeIf { it.isNotBlank() } ?: Magnet.name(uri) ?: "Fetching details…", System.currentTimeMillis(), false, false, false, false, false, source)
             reg[hash] = row; db.saveTorrent(row)
+            choose(hash, only)
             File(resumeDir, "$hash.magnet").writeText(uri.trim())
             handle().asyncAddTorrent(p)
             hadWork = true
@@ -314,7 +359,7 @@ object Engine {
         } catch (t: Throwable) { Log.w(TAG, "addMagnet", t); null }
     }
 
-    fun addTorrentBytes(bytes: ByteArray, source: String = "", seedFrom: File? = null): String? {
+    fun addTorrentBytes(bytes: ByteArray, source: String = "", seedFrom: File? = null, only: Set<String>? = null): String? {
         return try {
             val ti = TorrentInfo.bdecode(bytes)
             val hash = ti.infoHash().toHex()
@@ -329,6 +374,12 @@ object Engine {
             if (Prefs.sequentialDefault) p.flags = p.flags.or_(TorrentFlags.SEQUENTIAL_DOWNLOAD)
             val row = TRow(hash, ti.name() ?: hash, System.currentTimeMillis(), false, false, seedFrom != null, sorted, false, source)
             reg[hash] = row; db.saveTorrent(row)
+            choose(hash, only)
+            if (pendingFiles.containsKey(hash)) {
+                val fs = ti.files()
+                val only = pendingFiles[hash]!!
+                p.filePriorities(Array(fs.numFiles()) { i -> if (fs.filePath(i) in only) Priority.DEFAULT else Priority.IGNORE })
+            }
             File(resumeDir, "$hash.torrent").writeBytes(bytes)
             handle().asyncAddTorrent(p)
             hadWork = true
@@ -341,7 +392,8 @@ object Engine {
         val fs = ti.files()
         var best = 0; var bestSize = -1L
         for (i in 0 until fs.numFiles()) { val s = fs.fileSize(i); if (s > bestSize) { bestSize = s; best = i } }
-        return Kind.folder(ti.name() ?: "", if (fs.numFiles() > 0) fs.fileName(best) else "")
+        val list = (0 until minOf(fs.numFiles(), 400)).filter { !fs.padFileAt(it) }.map { fs.filePath(it) to fs.fileSize(it) }
+        return Kind.folder(ti.name() ?: "", if (fs.numFiles() > 0) fs.fileName(best) else "", list)
     }
 
     /** Turns a saved resume file back into something the session can load. */
@@ -354,6 +406,7 @@ object Engine {
 
     private fun restore() {
         for (r in db.torrents()) reg[r.hash] = r
+        for (r in reg.values) File(resumeDir, "${r.hash}.only").takeIf { it.isFile }?.let { f -> pendingFiles[r.hash] = f.readLines().filter { it.isNotBlank() }.toSet() }
         for (r in reg.values) {
             try {
                 val rf = File(resumeDir, "${r.hash}.resume")
@@ -393,12 +446,14 @@ object Engine {
             AlertType.ADD_TORRENT -> {
                 val al = a as AddTorrentAlert
                 if (al.error().isError) return
-                val h = al.handle(); if (ours(h) != null) h.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
+                val h = al.handle(); val hash = ours(h)
+                if (hash != null) { if (h.torrentFile() != null) applyChoice(hash, h); h.saveResumeData(TorrentHandle.SAVE_INFO_DICT) }
             }
             AlertType.METADATA_RECEIVED -> {
                 val h = (a as TorrentAlert<*>).handle(); val hash = ours(h) ?: return
                 val row = reg[hash] ?: return
                 h.torrentFile()?.name()?.let { n -> if (n.isNotBlank()) { row.name = n; db.saveTorrent(row) } }
+                applyChoice(hash, h)
                 h.saveResumeData(TorrentHandle.SAVE_INFO_DICT)
             }
             AlertType.SAVE_RESUME_DATA -> {
@@ -437,6 +492,7 @@ object Engine {
         val netBlock: Boolean
         if (Net.connected && Prefs.wifiOnly && Net.metered) { reason = "Waiting for Wi-Fi"; netBlock = true }
         else if (Net.connected && Prefs.vpnMode == 2 && !Net.vpn) { reason = "Blocked: VPN is off"; netBlock = true }
+        else if (Net.connected && Net.metered && DataCap.reached()) { reason = "Mobile data limit reached for this month"; netBlock = true }
         else {
             netBlock = false
             if (Prefs.batterySaver > 0 && !Power.charging && Power.level < Prefs.batterySaver) reason = "Battery saver: below ${Prefs.batterySaver}%"
@@ -455,7 +511,7 @@ object Engine {
     }
 
     /** True when the network rules allow any torrent traffic at all (used by the DHT crawler). */
-    fun networkAllowed(): Boolean = Net.connected && !(Prefs.wifiOnly && Net.metered) && !(Prefs.vpnMode == 2 && !Net.vpn)
+    fun networkAllowed(): Boolean = Net.connected && !(Prefs.wifiOnly && Net.metered) && !(Prefs.vpnMode == 2 && !Net.vpn) && !(Net.metered && DataCap.reached())
 
     private fun tick(n: Int) {
         if (!sm.isRunning) return
@@ -501,6 +557,11 @@ object Engine {
             val ratio = if (done > 0) uploaded.toFloat() / done else 0f
             if (row.completed && !row.seedDone && !row.forceSeed && Prefs.seedMode == 1 && ratio >= Prefs.seedRatio) { row.seedDone = true; db.saveTorrent(row) }
             if (row.completed && !row.seedDone && !row.forceSeed && Prefs.seedMode == 0) { row.seedDone = true; db.saveTorrent(row) }
+            // Settings > Seeding > Stop seeding after: a time limit on top of the ratio (or instead of Keep seeding).
+            if (row.completed && !row.seedDone && !row.forceSeed && Prefs.seedHours > 0 && Prefs.seedMode != 0) {
+                val secs = try { st.seedingDuration() } catch (t: Throwable) { 0L }
+                if (secs >= Prefs.seedHours * 3600L) { row.seedDone = true; db.saveTorrent(row) }
+            }
 
             val wantRun = !row.userPaused && !(row.completed && (row.seedDone || seedBlocked))
             try {
@@ -537,6 +598,9 @@ object Engine {
         t2 = System.currentTimeMillis()
         torrents.value = out
         val g = Global(sm.downloadRate(), sm.uploadRate(), sm.dhtNodes(), downloading, seeding)
+        // Count what moves on mobile data for the monthly limit (rates are per second and this runs about once a second).
+        if (Net.connected && Net.metered) DataCap.add(g.dl.toLong() + g.ul.toLong())
+        if (n % 20 == 19) DataCap.save()
         global.value = g
         speedHistory.value = (speedHistory.value + (g.dl to g.ul)).takeLast(120)
 

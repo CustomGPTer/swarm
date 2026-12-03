@@ -92,7 +92,7 @@ class ArchiveProvider : Provider {
                 val id = d.optString("identifier"); if (id.isEmpty()) continue
                 val title = str(d.opt("title")).ifBlank { id }
                 val btih = str(d.opt("btih")).lowercase().takeIf { it.length == 40 }
-                val cat = when (d.optString("mediatype")) { "movies" -> "Video"; "audio", "etree" -> "Audio"; "texts" -> "Books"; "software" -> "Software"; else -> "Other" }
+                val cat = when (d.optString("mediatype")) { "movies" -> "Video"; "audio", "etree" -> "Audio"; "texts" -> "Books"; "software" -> "Software"; "image" -> "Images"; else -> "" }
                 out += Hit(
                     "Internet Archive", title,
                     btih?.let { Magnet.build(it, title, listOf("http://bt1.archive.org:6969/announce", "http://bt2.archive.org:6969/announce")) },
@@ -148,7 +148,7 @@ class TorznabProvider(private val row: SourceRow) : Provider {
                 val leechers = attrs["leechers"]?.toIntOrNull() ?: attrs["peers"]?.toIntOrNull()?.let { p -> if (seeders >= 0) maxOf(0, p - seeders) else p } ?: -1
                 val date = item.selectFirst("> pubDate")?.text()?.let { SiteReader.parseRfc822(it) } ?: 0
                 val page = item.selectFirst("> comments")?.text()?.trim()?.takeIf { it.startsWith("http") } ?: guid.takeIf { it.startsWith("http") && it != torrent }
-                val cat = attrs["category"]?.toIntOrNull()?.let { c -> when (c / 1000) { 2, 5 -> "Video"; 3 -> "Audio"; 7, 8 -> "Books"; 1, 4 -> "Software"; else -> "Other" } } ?: ""
+                val cat = attrs["category"]?.toIntOrNull()?.let { c -> when { c / 1000 == 2 || c / 1000 == 5 -> "Video"; c / 1000 == 3 -> "Audio"; c / 1000 == 7 || c / 1000 == 8 -> "Books"; c / 1000 == 1 || c == 4050 -> "Games"; c / 1000 == 4 -> "Software"; else -> "" } } ?: ""
                 out += Hit(source, title, magnet ?: hash?.let { Magnet.build(it, title) }, torrent, hash, size, seeders, leechers, date, page, cat, files = attrs["files"]?.toIntOrNull() ?: -1)
             }
             return out
@@ -231,17 +231,8 @@ object Search {
         if (hashes.isEmpty()) emptyMap() else try { Scrape.scrape(hashes, Prefs.trackerList()) } catch (e: Exception) { emptyMap() }
     }
 
-    fun categoryOf(h: Hit): String {
-        if (h.category.isNotBlank()) return h.category
-        val t = h.title.lowercase()
-        return when {
-            Regex("(1080p|720p|2160p|480p|x264|x265|h\\.?264|hevc|bluray|web-?dl|webrip|hdtv|dvdrip|\\.mkv|\\.mp4|\\.avi|s\\d{2}e\\d{2})").containsMatchIn(t) -> "Video"
-            Regex("(flac|mp3|320kbps|\\balbum\\b|discography|\\.m4a|\\bost\\b)").containsMatchIn(t) -> "Audio"
-            Regex("(epub|mobi|azw3|\\.pdf|ebook|audiobook)").containsMatchIn(t) -> "Books"
-            Regex("(\\.iso|linux|ubuntu|debian|fedora|windows|macos|android|\\.apk|\\.exe|x64|x86|amd64|arm64)").containsMatchIn(t) -> "Software"
-            else -> "Other"
-        }
-    }
+    /** The type used by the filters: what the source said, else a guess from the name. */
+    fun categoryOf(h: Hit): String = h.category.takeIf { it.isNotBlank() && it in uk.jj.swarm.Kind.TYPES } ?: uk.jj.swarm.Kind.categoryOfTitle(h.title)
 }
 
 /** RSS / Atom feeds that carry magnet links or .torrent enclosures. */

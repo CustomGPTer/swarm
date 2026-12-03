@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsEthernet
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -174,14 +176,61 @@ object Help {
             ),
             h("Narrowing it down"),
             points(
-                "All, Video, Audio, Books, Software, Other" to "Show only that kind of thing.",
+                "Filters, then All, Video, Audio and the rest" to "The type chips show only that kind of thing. Filters opens more: size, age, seeders, video quality and words to leave out. See the topic called Filters.",
                 "The sort button (it says Seeders to start with)" to "Tap it to choose Most seeders, Newest first, Biggest first or Smallest first.",
-                "The bell" to "Watches this search for you. See the topic called Feeds and the watchlist.",
+                "The bell" to "Watches this search for you, with the filters you have on. See the topic called Feeds and the watchlist.",
+                "EN under a title" to "An English translation of a Russian, Chinese or Japanese name. See the topic called Translating foreign titles.",
+                "Risky or Check before downloading" to "The safety checks found something odd about the result. Tap it to see why. Swarm asks before downloading anything marked Risky.",
             ),
             h("Before you download"),
             p("Tap a result (not the arrow) to see more: the list of files inside it, where it came from, and any warning. Swarm warns you if a file looks like a program dressed up as a video, or if a video looks too small to be real."),
+            h("Getting only some of the files"),
+            p("On a result's page, tap Choose files above the file list. Untick the files you don't want, then tap Download. Only the ticked files are fetched. For example, one episode out of a whole series. You can still change this later from the torrent's own page on the Torrents tab."),
             tip("If nothing useful comes back, try fewer words, check which sources are switched on, or try the DHT tab."),
             go("Open the Search tab", "home", 1),
+        )),
+
+        HelpTopic("filters", Icons.Filled.Tune, "Filters", "Showing only the results you want, on the Search and DHT tabs", listOf(
+            p("Both the Search tab and the DHT tab have the same filters, just under the search box. Each tab remembers its own, even after Swarm is closed."),
+            h("The type chips"),
+            points(
+                "Video, Audio, Images, Books" to "Films and TV, music, pictures, and books, comics and documents.",
+                "Software, Games" to "Programs and apps, and games of any kind.",
+                "Archives" to "Zip, rar and similar packed files, where Swarm can't see what is inside.",
+                "Other" to "Anything else.",
+                "All" to "Everything, which is how it starts.",
+            ),
+            p("In the DHT tab the type comes from the files inside each torrent, so it is usually right. On the Search tab it comes from what the source says, or from the name when the source says nothing, so now and then a result lands in the wrong type."),
+            h("The Filters button"),
+            points(
+                "Size" to "Slide the two ends to set the smallest and biggest you want.",
+                "Age" to "Only results from the last day, week, month or year.",
+                "Seeders" to "Only results with at least that many people sharing. Web-seeded results always count.",
+                "Video quality" to "SD, 720p, 1080p or 4K, read from the name.",
+                "Leave out" to "Words that hide a result if they are in its name, for example cam, sample or trailer.",
+            ),
+            p("The Filters button shows how many of these are on. Reset clears them all. If a source doesn't say something, such as a result's age, that result is hidden while that filter is on."),
+            tip("Saving a search with the bell keeps the filters with it, so the watchlist only tells you about results that match."),
+            go("Open the Search tab", "home", 1),
+        )),
+
+        HelpTopic("translate", Icons.Filled.Translate, "Translating foreign titles", "Russian, Chinese and Japanese names in English", listOf(
+            p("Lots of torrents have Russian, Chinese or Japanese names. Swarm can put an English translation under each one, marked EN."),
+            h("Switching it on"),
+            steps(
+                "Settings, then Translation.",
+                "Turn on Show foreign titles in English.",
+                "Tap Download beside each language you want. Russian is about 35 MB, Chinese and Japanese about 52 MB each. Each one downloads once.",
+            ),
+            h("What it does"),
+            points(
+                "Search tab" to "Foreign titles get their English line a moment after the results appear.",
+                "DHT tab" to "Swarm works through your whole index in the background, then each new find as the crawler adds it. You can then type English words in the DHT tab's search box to find foreign entries.",
+                "Your privacy" to "Translating happens on your phone with Mozilla's open-source Firefox translation engine. Titles are never sent anywhere. The language packs come from Mozilla and are checked before use.",
+                "Battery" to "It works slowly in the background and waits while Battery Saver is on, unless the phone is charging.",
+            ),
+            tip("Machine translation of short torrent names is rough. It tells you what something is, but it won't be perfect English."),
+            go("Open Settings", "settings"),
         )),
 
         HelpTopic("sources", Icons.Filled.Dns, "Search sources: where Search looks", "The two built-in sources, and what a source is", listOf(
@@ -325,6 +374,7 @@ object Help {
             points(
                 "After a download finishes" to "Seed to ratio, stop straight away, or keep seeding until you pause it.",
                 "Ratio to seed to" to "Half, the same amount, twice or three times what you downloaded.",
+                "Stop seeding after" to "An optional time limit, from an hour to a week. Seeding stops when the time is up or the ratio is reached, whichever comes first. With Keep seeding, it stops when the time is up.",
                 "Upload on Wi-Fi only" to "Leave this on unless you have unlimited mobile data.",
             ),
             go("Open Settings", "settings"),
@@ -344,6 +394,10 @@ object Help {
             p("This scrambles torrent traffic so simple network filters do not recognise it. It does not hide your address, and it is not a VPN."),
             h("Fake and harmful files"),
             p("Files from torrents come from strangers. With Safety checks on, Swarm warns you about results that look fake and refuses to open program files (.exe, .apk and the like). A video is never a program. If a film turns out to be an .exe, delete it."),
+            points(
+                "Risky (red) in a list" to "Something is clearly wrong, for example a program inside what claims to be a film, or a file with a double ending like .mkv.exe. Swarm asks before downloading it.",
+                "Check before downloading (amber)" to "Something is a bit odd, for example a 1080p film that is only a few megabytes. Tap the result to read why.",
+            ),
             h("IP blocklist"),
             p("An optional list of addresses Swarm should refuse to connect to. If you have the web address of one, paste it under Settings, Privacy and safety, IP blocklist."),
             go("Open Settings", "settings"),
@@ -355,6 +409,7 @@ object Help {
             h("Bandwidth"),
             points(
                 "Wifi Networks Only" to "On: nothing downloads or uploads on mobile data. Turn it off only if you have plenty of data.",
+                "Mobile data limit" to "Shows when Wifi Networks Only is off. Pick a monthly amount, from 500 MB to 20 GB. Swarm counts what it uses on mobile data and waits for Wi-Fi once it reaches the limit. The count starts again on the 1st of each month, or tap Reset this month's count. Off to start with.",
                 "Download speed / Upload speed" to "Slide to set the fastest Swarm may go, from 50 KB/s up to 50 MB/s. Slide right to the end for No limit. Useful if Swarm makes everything else on your Wi-Fi slow.",
                 "Active Torrent Limit" to "How many torrents download at the same time. The rest wait in a queue.",
                 "Connection limit" to "The most people Swarm talks to at once. Lower it if your Wi-Fi struggles.",
@@ -363,7 +418,7 @@ object Help {
             points(
                 "Default Download Folder" to "Where files are saved. It starts as a folder called Swarm inside Download.",
                 "File access" to "Android's permission to save there. If it says Off, tap it and allow it.",
-                "Sort into folders" to "Puts finished downloads into Movies, TV, Music, Books or Other.",
+                "Sort into folders" to "Puts downloads into Movies, TV, Music, Books, Pictures, Software, Games, Archives or Other, going by the files inside.",
                 "Incoming Port" to "Leave at 0 unless you know you need a particular one.",
             ),
             h("Video"),
@@ -384,6 +439,8 @@ object Help {
                 "Add public trackers" to "Adds well-known open trackers to every torrent so it finds people faster. Leave on.",
                 "Tracker list" to "The trackers used for that, one per line. Also used to look up seeders and leechers.",
             ),
+            h("Translation"),
+            p("Puts English under Russian, Chinese and Japanese titles. See the topic called Translating foreign titles."),
             h("Seeding, Privacy and safety, DHT index"),
             p("Each of these has its own topic in this help."),
             go("Open Settings", "settings"),
@@ -392,7 +449,7 @@ object Help {
         HelpTopic("more", Icons.Filled.MoreHoriz, "Feeds, the watchlist and the other tools", "Everything else in the side menu", listOf(
             p("Open the side menu with the three lines at the top left."),
             h("Watchlist"),
-            p("A saved search that Swarm runs for you about once an hour. When something new turns up, you get a notification. To add one, search for something on the Search tab and tap the bell."),
+            p("A saved search that Swarm runs for you about once an hour, across your search sources and your DHT index. When something new turns up, you get a notification. To add one, search for something on the Search tab or the DHT tab and tap the bell. The filters you have on are saved with it, and shown under its name."),
             h("RSS feeds"),
             p("An RSS feed is a list that a website keeps updated, like a news ticker of new torrents. Give Swarm the feed's address and it checks about once an hour."),
             points(

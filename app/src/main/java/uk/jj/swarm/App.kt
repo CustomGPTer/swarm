@@ -49,6 +49,8 @@ class App : Application() {
             prev?.uncaughtException(t, e)
         }
         Workers.schedule(this)
+        // Labels the DHT index with types for the filters (and translates it, when switched on), in the background.
+        Translator.kickIndex(this)
     }
 }
 
@@ -61,6 +63,7 @@ object Ui {
     @Volatile var helpTopic: String? = null           // help topic to open first, or null for the list
     @Volatile var browserUrl: String? = null          // page the browser should open next, instead of its start page
     @Volatile var hit: Hit? = null                    // search result being viewed
+    @Volatile var hitEnglish: String? = null          // its English title, when it has been translated
     fun say(s: String) { message.value = s }
 }
 
@@ -95,25 +98,25 @@ object Actions {
     }
 
     /** Prefers the .torrent file when a source offers one (it carries web seeds and trackers), otherwise the magnet. */
-    suspend fun addHit(ctx: Context, h: Hit): String = withContext(Dispatchers.IO) {
+    suspend fun addHit(ctx: Context, h: Hit, only: Set<String>? = null): String = withContext(Dispatchers.IO) {
         Engine.start(ctx); waitReady()
         if (h.hash != null && Engine.has(h.hash)) return@withContext "Already in Torrents"
         if (h.pageOnly) {
             // The listing gave no download link, so look on the result's own page. If the page only shows its
             // link after a tap, open it in Swarm's browser, which picks the link up when the user taps it.
             val full = try { uk.jj.swarm.search.SiteProvider.resolve(ctx, h) } catch (e: Exception) { null }
-            if (full != null && !full.pageOnly) return@withContext addHit(ctx, full)
+            if (full != null && !full.pageOnly) return@withContext addHit(ctx, full, only)
             Ui.browserUrl = h.page
             Ui.go.value = "browser"
             return@withContext "Tap the page's own download or magnet link and Swarm will pick it up"
         }
         if (h.torrentUrl != null) {
             val (m, bytes) = Http.resolve(h.torrentUrl)
-            if (bytes != null && Engine.addTorrentBytes(bytes, h.source) != null) return@withContext "Added to Torrents"
-            if (m != null && Engine.addMagnet(m, h.source) != null) return@withContext "Added to Torrents"
+            if (bytes != null && Engine.addTorrentBytes(bytes, h.source, only = only) != null) return@withContext "Added to Torrents"
+            if (m != null && Engine.addMagnet(m, h.source, only) != null) return@withContext "Added to Torrents"
         }
         val mg = h.magnet ?: h.hash?.let { Magnet.build(it, h.title) }
-        if (mg != null && Engine.addMagnet(mg, h.source) != null) "Added to Torrents" else "Could not get a download link from this source"
+        if (mg != null && Engine.addMagnet(mg, h.source, only) != null) "Added to Torrents" else "Could not get a download link from this source"
     }
 
     private suspend fun waitReady() { var n = 0; while (!Engine.ready.value && n++ < 100) delay(100) }
@@ -162,7 +165,7 @@ object Actions {
         o.put("torrents", JSONArray(Engine.registry().map { Engine.magnetOf(it.hash) }))
         o.put("sources", JSONArray(db.sources().map { JSONObject().put("type", it.type).put("name", it.name).put("url", it.url).put("apikey", it.apikey) }))
         o.put("feeds", JSONArray(db.feeds().map { JSONObject().put("name", it.name).put("url", it.url).put("filter", it.filter).put("auto", it.auto) }))
-        o.put("watch", JSONArray(db.watches().map { it.query }))
+        o.put("watch", JSONArray(db.watches().map { JSONObject().put("query", it.query).put("filters", if (it.filter.isEmpty) "" else it.filter.toJson()) }))
         return o.toString(2)
     }
 
@@ -177,7 +180,15 @@ object Actions {
             val feeds = db.feeds().map { it.url }.toSet()
             o.optJSONArray("feeds")?.let { a -> for (i in 0 until a.length()) { val s = a.getJSONObject(i); if (s.getString("url") !in feeds) db.addFeed(s.getString("name"), s.getString("url"), s.optString("filter"), s.optBoolean("auto")) } }
             val w = db.watches().map { it.query }.toSet()
-            o.optJSONArray("watch")?.let { a -> for (i in 0 until a.length()) if (a.getString(i) !in w) db.addWatch(a.getString(i)) }
+            o.optJSONArray("watch")?.let { a ->
+                for (i in 0 until a.length()) {
+                    // Exports before 1.5 hold just the words; later ones also hold the filters.
+                    val item = a.opt(i)
+                    val q = if (item is JSONObject) item.optString("query") else a.getString(i)
+                    val f = if (item is JSONObject) Filter.fromJson(item.optString("filters")) else Filter()
+                    if (q.isNotBlank() && q !in w) db.addWatch(q, f)
+                }
+            }
             var n = 0
             o.optJSONArray("torrents")?.let { a -> for (i in 0 until a.length()) if (Engine.addMagnet(a.getString(i), "Import") != null) n++ }
             "Imported. $n torrents added."
@@ -236,9 +247,14 @@ class WatchWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         val db = Db.get(ctx)
         try {
             for (w in db.watches()) {
-                val hits = Search.all(ctx, w.query) { _, _, _ -> }
+                val f = w.filter
+                val fromSources = Search.all(ctx, w.query) { _, _, _ -> }
+                    .filter { f.matches(it.title, null, Search.categoryOf(it), it.size, it.seeders, it.published, it.note.startsWith("Web seeded")) }
+                // New finds in the DHT index count too: the crawler keeps adding to it in the background.
+                val fromDht = if (w.dht) db.dhtSearch(w.query, 0, 60, f).map { r -> Hit("DHT", r.name, Magnet.build(r.hash, r.name), null, r.hash, r.size, r.seeders, r.leechers, r.firstSeen, null, r.kind, files = r.nfiles) } else emptyList()
+                val hits = fromSources + fromDht
                 val seen = w.seen.split('\n').filter { it.isNotBlank() }.toMutableSet()
-                val fresh = hits.filter { it.key !in seen }
+                val fresh = hits.filter { it.key !in seen && (it.source != "DHT" || it.published > w.lastCheck) }
                 if (w.lastCheck > 0 && fresh.isNotEmpty()) Notify.alert(ctx, 5000 + w.id.toInt(), "${fresh.size} new for \"${w.query}\"", fresh.take(5).joinToString("\n") { it.title })
                 seen.addAll(hits.map { it.key })
                 db.updateWatch(w.id, seen.toList().takeLast(800).joinToString("\n"))

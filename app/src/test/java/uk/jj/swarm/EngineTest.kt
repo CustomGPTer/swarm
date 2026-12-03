@@ -184,6 +184,17 @@ class EngineTest {
         waitFor("second download complete", 90) { Engine.torrents.value.firstOrNull { it.hash == hash }?.completed == true }
         waitFor("keeps seeding in mode 2", 10) { Engine.torrents.value.first { it.hash == hash }.state == TState.SEEDING }
         Engine.remove(hash, true)
+        waitFor("second removed", 15) { !Engine.has(hash) && Engine.find(hash) == null }
+
+        // 1.5: a magnet added with only some files ticked (Choose files) fetches only those
+        val txt = peek.files.first { it.first.endsWith("info.txt") }.first
+        assertEquals(hash, Engine.addMagnet(magnet, "test", setOf(txt)))
+        waitFor("choice applied", 40) { Engine.files(hash).let { fs -> fs.size == 2 && fs.first { it.path.endsWith(".mkv") }.priority == 0 && fs.first { it.path.endsWith("info.txt") }.priority > 0 } }
+        waitFor("chosen file complete", 60) { Engine.torrents.value.firstOrNull { it.hash == hash }?.completed == true }
+        assertTrue("skipped file was downloaded", Engine.files(hash).first { it.path.endsWith(".mkv") }.done < data.size)
+        assertFalse(File(ctx.filesDir, "resume/$hash.only").exists())
+        println("CP choose files OK")
+        Engine.remove(hash, true)
         println("ENGINE TEST OK ${h == null}"); System.out.flush()
         } finally {
             try { seeder.stop() } catch (t: Throwable) { t.printStackTrace() }

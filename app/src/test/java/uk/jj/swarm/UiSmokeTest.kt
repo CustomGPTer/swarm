@@ -5,6 +5,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,6 +54,8 @@ class UiSmokeTest {
     }
 
     private fun go(route: String, expect: String) { Ui.go.value = route; rule.waitForIdle(); see(expect); println("SCREEN OK: $route") }
+    /** A bottom-bar tab by its label (the DHT tab also has a Video chip, so match the tab itself). */
+    private fun tab(label: String) = rule.onAllNodesWithText(label).filterToOne(androidx.compose.ui.test.SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab))
     private fun back() { Ui.go.value = "back"; rule.waitForIdle() }
 
     @Test fun everyScreenOpens() {
@@ -114,9 +118,9 @@ class UiSmokeTest {
             println("LIST OK")
 
             // bottom bar by touch
-            rule.onNodeWithText("DHT").performClick(); see("Your DHT index is empty so far.")
-            rule.onNodeWithText("Video").performClick(); see("Swarm needs permission to list your videos.")
-            rule.onNodeWithText("Torrents").performClick(); see("Torrents (0)")
+            tab("DHT").performClick(); see("Your DHT index is empty so far.")
+            tab("Video").performClick(); see("Swarm needs permission to list your videos.")
+            tab("Torrents").performClick(); see("Torrents (0)")
             rule.onNodeWithText("Start Downloading").performClick(); see("Latest from your sources")
             Ui.tab.value = 0; rule.waitForIdle()
 
@@ -127,15 +131,32 @@ class UiSmokeTest {
             rule.onNodeWithText("An Open Film 1080p").performClick(); rule.waitForIdle()
             see("Leechers"); see("678"); see("Internet Archive"); see("Download"); shot("11-result"); println("SCREEN OK: result")
             back()
-            rule.runOnUiThread { SearchState.searched = false; SearchState.hits = emptyList() }
+
+            // 1.5: English under foreign titles, risk badges, type chips and the empty-filter message
+            val ru = Hit("Internet Archive", "Война и мир 1080p", null, null, "b".repeat(40), 3L * 1024 * 1024 * 1024, 12, 3, System.currentTimeMillis() - 2 * 86400000L, null)
+            val fake = Hit("Internet Archive", "Fake Film 2024 1080p BluRay", null, null, "c".repeat(40), 5L * 1024 * 1024, 4, 1, System.currentTimeMillis() - 86400000L, null)
+            rule.runOnUiThread { SearchState.hits = listOf(hit, ru, fake); SearchState.english = mapOf("Война и мир 1080p" to "War and Peace 1080p") }
+            see("3 results"); see("War and Peace 1080p"); see("Check before downloading"); see("Filters"); shot("10b-search-translated")
+            rule.onNodeWithText("Audio").performClick(); see("Nothing matches your filters."); see("3 results are hidden."); shot("10c-search-filtered")
+            rule.onNodeWithText("Clear filters").performClick(); see("3 results")
+            assertTrue(Filter.saved("search").isEmpty)
+            // choosing files before a download
+            rule.runOnUiThread { Ui.hit = hit; Ui.hitEnglish = null; SearchState.files = listOf("Film/Film.mkv" to 2_000_000_000L, "Film/Extras.mkv" to 300_000_000L) }
+            go("result", "Choose files")
+            rule.onNodeWithText("Choose files").performClick(); see("Tick the files you want."); see("Untick all")
+            rule.onNodeWithText("Film/Extras.mkv").performClick(); see("Download 1 of 2"); shot("11b-choose-files")
+            back()
+            rule.runOnUiThread { SearchState.searched = false; SearchState.hits = emptyList(); SearchState.english = emptyMap() }
 
             // DHT index rows
             Db.get(rule.activity).dhtInsert("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ubuntu-26.10-desktop-amd64.iso", 6_000_000_000, 1, "ubuntu-26.10-desktop-amd64.iso\t6000000000\n")
-            Ui.tab.value = 0; rule.waitForIdle(); Ui.tab.value = 2; rule.waitForIdle(); see("ubuntu-26.10-desktop-amd64.iso"); see("1 torrent in your index"); shot("12-dht-row")
+            Ui.tab.value = 0; rule.waitForIdle(); Ui.tab.value = 2; rule.waitForIdle(); see("ubuntu-26.10-desktop-amd64.iso"); see("1 torrent in your index"); see("1 file · Software"); shot("12-dht-row")
+            rule.onNodeWithText("Games").performScrollTo().performClick(); see("Nothing in your index matches these filters."); rule.onNodeWithText("Clear filters").performClick(); see("1 file · Software")
             Ui.tab.value = 0; rule.waitForIdle()
 
             // every side-menu screen
-            go("settings", "Bandwidth"); see("Wifi Networks Only"); see("Use system default"); shot("13-settings")
+            go("settings", "Bandwidth"); see("Wifi Networks Only"); see("Use system default"); see("Stop seeding after"); see("Translation"); shot("13-settings")
+            if (!uk.jj.dhtcrawler.NativeTranslator.supported) see("needs a 64-bit ARM phone")
             rule.onNodeWithText("Dark").performClick(); rule.waitForIdle(); assertEquals(1, Prefs.theme.value); shot("14-settings-dark")
             back(); rule.waitForIdle(); shot("15-torrents-dark"); Ui.go.value = "settings"; rule.waitForIdle(); see("Bandwidth")
             rule.onNodeWithText("Light").performClick(); rule.waitForIdle(); assertEquals(0, Prefs.theme.value)
