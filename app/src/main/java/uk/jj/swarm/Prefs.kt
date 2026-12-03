@@ -48,6 +48,8 @@ object Prefs {
     val defaultBase: String get() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Swarm").absolutePath
     val baseDir get() = getS("baseDir", defaultBase)
     val autoSort get() = getB("autoSort", true)
+    /** Downloads are kept privately inside Swarm (hidden from the gallery and other apps) until added to the gallery. */
+    val privateDownloads get() = getB("privateDownloads", true)
     val port get() = getI("port", 0)
 
     // Behaviour

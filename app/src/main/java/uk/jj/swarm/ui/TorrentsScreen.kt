@@ -138,7 +138,7 @@ fun DeleteDialog(count: Int, onNo: () -> Unit, onYes: (Boolean) -> Unit) {
             Text("And downloaded files", fontSize = 16.sp, modifier = Modifier.weight(1f))
             Switch(files, { files = it })
         }
-        Text(if (files) "The torrent and everything it downloaded will be deleted from this phone." else "Only the torrent is removed. Downloaded files stay on this phone.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        Text(if (files) "The torrent and everything it downloaded will be deleted from this phone, your gallery included, with nothing left behind." else "Only the torrent is removed. Downloaded files stay on this phone.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
     }
 }
 

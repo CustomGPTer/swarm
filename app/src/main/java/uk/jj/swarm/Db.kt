@@ -22,7 +22,7 @@ data class SourceRow(val id: Long, val type: String, val name: String, val url: 
 data class WatchRow(val id: Long, val query: String, val lastCheck: Long, val seen: String, val filter: Filter = Filter(), val dht: Boolean = true)
 data class RssRow(val id: Long, val name: String, val url: String, val filter: String, val auto: Boolean, val lastCheck: Long)
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "swarm.db", null, 2) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "swarm.db", null, 3) {
     companion object {
         @Volatile private var inst: Db? = null
         fun get(ctx: Context): Db = inst ?: synchronized(this) { inst ?: Db(ctx.applicationContext).also { inst = it } }
@@ -42,10 +42,15 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "swarm.db", n
         db.execSQL("CREATE TABLE rss_seen(k TEXT PRIMARY KEY)")
         db.execSQL("CREATE TABLE positions(path TEXT PRIMARY KEY, pos INTEGER, dur INTEGER)")
         db.execSQL("CREATE TABLE history(q TEXT PRIMARY KEY, t INTEGER)")
-        v2(db)
+        v2(db); v3(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) { if (o < 2) v2(db) }
+    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) { if (o < 2) v2(db); if (o < 3) v3(db) }
+
+    /** Version 3 (Swarm 1.5.1): where each file added to the gallery came from, so Make private puts it back. */
+    private fun v3(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS moved(hash TEXT, idx INTEGER, orig TEXT, now TEXT, PRIMARY KEY(hash, idx))")
+    }
 
     /**
      * Version 2 (Swarm 1.5): each DHT entry's type (kind) for the filters, its language and English title for translation,
@@ -257,6 +262,21 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "swarm.db", n
     fun touchFeed(id: Long) { writableDatabase.execSQL("UPDATE rss SET last_check=? WHERE id=?", arrayOf<Any>(System.currentTimeMillis(), id)) }
     fun rssSeen(k: String): Boolean = writableDatabase.rawQuery("SELECT 1 FROM rss_seen WHERE k=?", arrayOf(k)).use { it.moveToFirst() }
     fun rssMark(k: String) { writableDatabase.execSQL("INSERT OR IGNORE INTO rss_seen(k) VALUES(?)", arrayOf(k)) }
+
+    // ---- files moved out of their torrent's folder (into the gallery, or into private storage)
+    fun setMoved(hash: String, idx: Int, orig: String, now: String) { writableDatabase.execSQL("INSERT OR REPLACE INTO moved(hash,idx,orig,now) VALUES(?,?,?,?)", arrayOf<Any>(hash, idx, orig, now)) }
+    fun movedFiles(): List<Triple<String, Int, String>> = writableDatabase.rawQuery("SELECT hash,idx,now FROM moved WHERE now IS NOT NULL", null).use { c ->
+        buildList { while (c.moveToNext()) add(Triple(c.getString(0), c.getInt(1), c.getString(2))) }
+    }
+    fun forgetOrigin(hash: String, idx: Int) { writableDatabase.execSQL("DELETE FROM moved WHERE hash=? AND idx=?", arrayOf<Any>(hash, idx)) }
+    fun forgetOrigins(hash: String) { writableDatabase.execSQL("DELETE FROM moved WHERE hash=?", arrayOf<Any>(hash)) }
+
+    /** A file moved: its play position goes with it. */
+    fun movePath(from: String, to: String) { writableDatabase.execSQL("UPDATE OR REPLACE positions SET path=? WHERE path=?", arrayOf<Any>(to, from)) }
+    /** Files deleted: Swarm forgets everything it knew about them. */
+    fun forgetPaths(paths: Collection<String>) {
+        for (chunk in paths.chunked(200)) writableDatabase.execSQL("DELETE FROM positions WHERE path IN (${chunk.joinToString(",") { "?" }})", chunk.toTypedArray())
+    }
 
     // ---- playback positions
     fun position(path: String): Long = writableDatabase.rawQuery("SELECT pos FROM positions WHERE path=?", arrayOf(path)).use { if (it.moveToFirst()) it.getLong(0) else 0 }
