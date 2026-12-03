@@ -53,7 +53,7 @@ fun TorrentsScreen(nav: NavHostController, openMenu: () -> Unit) {
     val blocked by Engine.blocked.collectAsState()
     val vpnWarn by Engine.vpnWarn.collectAsState()
     val ready by Engine.ready.collectAsState()
-    var sub by remember { mutableIntStateOf(0) }
+    var sub by remember { mutableIntStateOf(0) }   // opens on All, so a torrent that finishes in seconds is still seen
     var filtering by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf("") }
     var selecting by remember { mutableStateOf(false) }

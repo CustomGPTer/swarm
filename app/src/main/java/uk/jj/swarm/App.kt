@@ -65,6 +65,9 @@ object Ui {
     @Volatile var hit: Hit? = null                    // search result being viewed
     @Volatile var hitEnglish: String? = null          // its English title, when it has been translated
     fun say(s: String) { message.value = s }
+    @Volatile var messageOpens: String? = null        // torrent the current message's View button opens
+    /** A message with a View button that opens that torrent. */
+    fun say(s: String, opens: String?) { messageOpens = opens; message.value = s }
 }
 
 object Actions {
@@ -82,7 +85,10 @@ object Actions {
                 when {
                     m != null -> if (Engine.addMagnet(m, source) != null) "Added to Torrents" else "That magnet link is not valid"
                     bytes != null -> if (Engine.addTorrentBytes(bytes, source) != null) "Added to Torrents" else "That is not a valid .torrent file"
-                    else -> "No torrent found at that address"
+                    // The .torrent file couldn't be fetched (mirrors like itorrents.org are often blocked), but its address holds the info-hash.
+                    else -> uk.jj.swarm.search.SiteReader.hashInUrl(text)?.let { hash ->
+                        if (Engine.addMagnet(Magnet.build(hash, null), source) != null) "Added to Torrents" else null
+                    } ?: "No torrent found at that address"
                 }
             }
             else -> "Paste a magnet link, an info-hash, or the address of a .torrent file"
@@ -98,12 +104,30 @@ object Actions {
     }
 
     /** Prefers the .torrent file when a source offers one (it carries web seeds and trackers), otherwise the magnet. */
+    /** Adds a result and says how it went, with a View button when it is in Torrents. */
+    suspend fun addHitAndSay(ctx: Context, h: Hit, only: Set<String>? = null): String {
+        val m = addHit(ctx, h, only)
+        if (m.startsWith("Added") || m.startsWith("Already")) Ui.say(m, lastAdded) else Ui.say(m)
+        return m
+    }
+
+    /** Info-hash of the torrent the last addHit added (or found already added). */
+    @Volatile var lastAdded: String? = null
+
     suspend fun addHit(ctx: Context, h: Hit, only: Set<String>? = null): String = withContext(Dispatchers.IO) {
         Engine.start(ctx); waitReady()
-        if (h.hash != null && Engine.has(h.hash)) return@withContext "Already in Torrents"
+        if (!Engine.ready.value) return@withContext "The torrent engine is still starting. Try again in a moment."
+        val hash = h.hash ?: h.magnet?.let { Magnet.hash(it) } ?: h.torrentUrl?.let { uk.jj.swarm.search.SiteReader.hashInUrl(it) }
+        if (hash != null && Engine.has(hash)) { lastAdded = hash; return@withContext "Already in Torrents" }
+        // With the info-hash known, a magnet link starts straight away: no waiting on a site that may be slow or blocked.
+        if (hash != null) {
+            val mg = h.magnet ?: Magnet.build(hash, h.title)
+            if (Engine.addMagnet(mg, h.source, only) != null) { lastAdded = hash; return@withContext "Added to Torrents" }
+        }
         if (h.pageOnly) {
             // The listing gave no download link, so look on the result's own page. If the page only shows its
             // link after a tap, open it in Swarm's browser, which picks the link up when the user taps it.
+            Ui.say("Getting the download link from ${h.source}…")
             val full = try { uk.jj.swarm.search.SiteProvider.resolve(ctx, h) } catch (e: Exception) { null }
             if (full != null && !full.pageOnly) return@withContext addHit(ctx, full, only)
             Ui.browserUrl = h.page
@@ -111,12 +135,20 @@ object Actions {
             return@withContext "Tap the page's own download or magnet link and Swarm will pick it up"
         }
         if (h.torrentUrl != null) {
+            Ui.say("Getting the download link from ${h.source}…")
             val (m, bytes) = Http.resolve(h.torrentUrl)
-            if (bytes != null && Engine.addTorrentBytes(bytes, h.source, only = only) != null) return@withContext "Added to Torrents"
-            if (m != null && Engine.addMagnet(m, h.source, only) != null) return@withContext "Added to Torrents"
+            if (bytes != null) Engine.addTorrentBytes(bytes, h.source, only = only)?.let { lastAdded = it; return@withContext "Added to Torrents" }
+            if (m != null) Engine.addMagnet(m, h.source, only)?.let { lastAdded = it; return@withContext "Added to Torrents" }
+            // The .torrent link didn't work (sites like this are often blocked): try the result's own page for a magnet link.
+            if (h.page != null) {
+                val full = try { uk.jj.swarm.search.SiteProvider.resolve(ctx, h.copy(magnet = null, torrentUrl = null, hash = null)) } catch (e: Exception) { null }
+                if (full != null && (full.magnet != null || full.hash != null)) return@withContext addHit(ctx, full.copy(torrentUrl = null), only)
+                Ui.browserUrl = h.page
+                Ui.go.value = "browser"
+                return@withContext "The download link didn't work on this connection. Tap the magnet link on the page and Swarm will pick it up."
+            }
         }
-        val mg = h.magnet ?: h.hash?.let { Magnet.build(it, h.title) }
-        if (mg != null && Engine.addMagnet(mg, h.source, only) != null) "Added to Torrents" else "Could not get a download link from this source"
+        "Could not get a download link from this source"
     }
 
     private suspend fun waitReady() { var n = 0; while (!Engine.ready.value && n++ < 100) delay(100) }
