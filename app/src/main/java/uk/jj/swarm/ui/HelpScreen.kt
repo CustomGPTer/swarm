@@ -298,13 +298,17 @@ object Help {
                 "Newest, Seeders, Biggest" to "Changes the order of the list.",
             ),
             h("Settings for it"),
-            p("In Settings, under DHT index: choose when the crawler runs (off, charging and open, only while open, or always), set the most torrents the index may hold, hide adult content, or clear the index and start again."),
+            p("In Settings, under DHT index: choose when the crawler runs (off, charging and open, only while open, or always), set how many DHT nodes it works with, set the most torrents the index may hold, hide adult content, or clear the index and start again."),
+            points(
+                "DHT nodes" to "A slider from Light to Maximum. Nodes are the other apps on the DHT that the crawler asks. More nodes means it hears of more torrents, so the index grows faster. It also uses more data and battery. Normal is what Swarm has always used. Try More or Lots on Wi-Fi while charging.",
+            ),
             tip("The count is not going up? Check Swarm is allowed to run in the background (Android Settings, Apps, Swarm, Battery, Unrestricted) and that you are on Wi-Fi."),
             go("Open the DHT tab", "home", 2),
         )),
 
         HelpTopic("media", Icons.Filled.OndemandVideo, "Video and Music tabs", "Playing what you have downloaded", listOf(
             p("These two tabs list the video and audio files on your phone, including finished downloads. Tap one to play it in Swarm's own player."),
+            p("Videos still downloading are at the top of the Video tab, under Downloading now. Tap one to start watching straight away. You do not have to wait for it to finish."),
             points(
                 "Video player" to "Tap the screen for the controls. It remembers where you stopped.",
                 "Music player" to "Keeps playing when you leave Swarm or turn the screen off, with controls in the notification.",
@@ -351,7 +355,7 @@ object Help {
             h("Bandwidth"),
             points(
                 "Wifi Networks Only" to "On: nothing downloads or uploads on mobile data. Turn it off only if you have plenty of data.",
-                "Download Limit / Upload Limit" to "The fastest Swarm may go, in KB per second. Empty means no limit. Useful if Swarm makes everything else on your Wi-Fi slow.",
+                "Download speed / Upload speed" to "Slide to set the fastest Swarm may go, from 50 KB/s up to 50 MB/s. Slide right to the end for No limit. Useful if Swarm makes everything else on your Wi-Fi slow.",
                 "Active Torrent Limit" to "How many torrents download at the same time. The rest wait in a queue.",
                 "Connection limit" to "The most people Swarm talks to at once. Lower it if your Wi-Fi struggles.",
             ),
@@ -417,7 +421,7 @@ object Help {
                 "Scheduled hours or Only while charging is on" to "It is waiting for the right time, or for the charger.",
             ),
             h("It is slow"),
-            p("Speed depends on how many seeders there are and how fast they are, not on Swarm. Check you have not set a Download Limit. On the torrent's page, tap the three dots, then Ask trackers again."),
+            p("Speed depends on how many seeders there are and how fast they are, not on Swarm. Check Download speed in Settings is set to No limit (slid right to the end). On the torrent's page, tap the three dots, then Ask trackers again."),
             h("Downloads stop when the screen is off"),
             p("Android is putting Swarm to sleep. Open Android Settings, Apps, Swarm, Battery, and choose Unrestricted."),
             h("I cannot find my files"),

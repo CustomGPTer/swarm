@@ -49,6 +49,18 @@ import uk.jj.swarm.play.PlayerActivity
 import uk.jj.swarm.play.Track
 import java.io.File
 
+/** A video inside a torrent that is still downloading. Tapping it plays it now, reading through the torrent. */
+data class DlVideo(val hash: String, val index: Int, val name: String, val path: String, val size: Long, val done: Long)
+
+private fun downloadingVideos(): List<DlVideo> = try {
+    uk.jj.swarm.engine.Engine.torrents.value.filter { it.hasMeta && !it.completed }.mapNotNull { t ->
+        val v = uk.jj.swarm.engine.Engine.files(t.hash).filter { uk.jj.swarm.Kind.isVideo(it.path) && it.priority > 0 }.maxByOrNull { it.size } ?: return@mapNotNull null
+        if (v.done >= v.size) return@mapNotNull null
+        val f = uk.jj.swarm.engine.Engine.filePath(t.hash, v.index) ?: return@mapNotNull null
+        DlVideo(t.hash, v.index, f.name, f.absolutePath, v.size, v.done)
+    }
+} catch (t: Throwable) { emptyList() }
+
 data class VideoItem(val id: Long, val name: String, val path: String, val size: Long, val duration: Long, val isNew: Boolean)
 
 private fun granted(ctx: Context, video: Boolean): Boolean {
@@ -121,8 +133,12 @@ fun VideoScreen(openMenu: () -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { ok = granted(ctx, true); reload++ }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) PlayerActivity.startUri(ctx, uri) }
     LaunchedEffect(ok, reload) { if (ok) { items = withContext(Dispatchers.IO) { loadVideos(ctx) }; loaded = true } }
+    var dl by remember { mutableStateOf<List<DlVideo>>(emptyList()) }
+    LaunchedEffect(Unit) { while (true) { dl = withContext(Dispatchers.IO) { downloadingVideos() }; kotlinx.coroutines.delay(3000) } }
     BackHandler(enabled = filtering) { filtering = false; filter = "" }
-    val shown = items.filter { filter.isBlank() || it.name.contains(filter.trim(), true) }
+    val dlPaths = dl.map { it.path }.toSet()
+    val shownDl = dl.filter { filter.isBlank() || it.name.contains(filter.trim(), true) }
+    val shown = items.filter { it.path !in dlPaths && (filter.isBlank() || it.name.contains(filter.trim(), true)) }
 
     Page("Video", Icons.Filled.Menu, openMenu, actions = {
         IconButton(onClick = { filtering = true }) { Icon(Icons.Filled.Search, "Filter videos") }
@@ -130,8 +146,27 @@ fun VideoScreen(openMenu: () -> Unit) {
     }, header = if (filtering) ({ SearchHeader(filter, { filter = it }, "Filter your videos", { filtering = false; filter = "" }, {}) }) else null) {
         when {
             !ok -> NeedPermission("videos") { ask.launch(if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)) }
-            loaded && shown.isEmpty() -> EmptyState("No videos here yet.", "Finished video downloads appear in this tab.")
+            loaded && shown.isEmpty() && shownDl.isEmpty() -> EmptyState("No videos here yet.", "Video downloads appear in this tab. You can play one while it is still downloading.")
             else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 14.dp, bottom = 16.dp)) {
+                if (shownDl.isNotEmpty()) item(key = "dl-head") {
+                    Text("Downloading now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, bottom = 4.dp))
+                }
+                items(shownDl, key = { "dl-" + it.hash + it.index }) { v ->
+                    Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(ctx, File(v.path), v.name, v.hash, v.index) }.padding(horizontal = 22.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(62.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.PlayCircle, null, tint = Color.White, modifier = Modifier.size(34.dp))
+                        }
+                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                            Text(v.name, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 19.sp)
+                            val pc = if (v.size > 0) (v.done * 100 / v.size).toInt() else 0
+                            Text("Downloading $pc% · Tap to play now", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                            LinearProgressIndicator(progress = { if (v.size > 0) v.done.toFloat() / v.size else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(4.dp).clip(RoundedCornerShape(2.dp)), gapSize = 0.dp, drawStopIndicator = {})
+                        }
+                    }
+                }
+                if (shownDl.isNotEmpty() && shown.isNotEmpty()) item(key = "done-head") {
+                    Text("On this phone", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 22.dp, top = 12.dp, bottom = 4.dp))
+                }
                 items(shown, key = { it.id }) { v ->
                     Row(Modifier.fillMaxWidth().clickable { PlayerActivity.start(ctx, File(v.path), v.name); reload++ }.padding(horizontal = 22.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box {

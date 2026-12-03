@@ -287,7 +287,7 @@ fun DhtScreen(nav: NavHostController, openMenu: () -> Unit) {
                         !Engine.networkAllowed() -> "Crawler waiting for an allowed connection"
                         running && Engine.streaming.get() > 0 -> "Crawler paused while a video is playing"
                         running && !Engine.ready.value -> "Crawler starting…"
-                        running -> "Crawling · ${stats.nodes} DHT nodes · ${stats.added} added this session · ${stats.queued} queued"
+                        running -> "Crawling · ${"%,d".format(stats.nodes)} DHT nodes · ${stats.added} added this session · ${stats.queued} queued"
                         else -> "Crawler idle"
                     }
                     Text(status, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

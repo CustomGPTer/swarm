@@ -145,9 +145,12 @@ object StreamStatus {
         }
         val t = Engine.torrents.value.firstOrNull { it.hash == i.hash }
         val secs = (System.currentTimeMillis() - since) / 1000
+        val blocked = Engine.blocked.value
         val swarm = when {
+            blocked != null -> "Downloads are on hold: $blocked. Change this in Settings to watch now."
             t == null -> ""
             t.state == uk.jj.swarm.engine.TState.PAUSED -> "The torrent is paused. Resume it to carry on."
+            t.state == uk.jj.swarm.engine.TState.ERROR -> "The torrent has a problem: ${t.error ?: "unknown"}"
             t.seeds + t.peers == 0 -> "Not connected to anyone sharing it right now"
             else -> "${t.seeds + t.peers} connected · ${uk.jj.swarm.Fmt.speed(t.dl.toLong())}"
         }
@@ -165,13 +168,33 @@ class PlayerActivity : ComponentActivity() {
         override fun run() {
             val p = player
             val busy = p == null || p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_IDLE
-            val t = if (!opened) "Opening…" else if (busy && streaming) StreamStatus.text() else null
+            val t = if (!opened) (openNote ?: "Opening…") else if (busy && streaming) StreamStatus.text() else null
             status?.let { v -> v.text = t ?: ""; v.visibility = if (t == null) android.view.View.GONE else android.view.View.VISIBLE }
             ui.postDelayed(this, 500)
         }
     }
     private var player: ExoPlayer? = null
     private var path = ""
+    @Volatile private var playHash: String? = null
+    @Volatile private var openNote: String? = null
+
+    /**
+     * Gets the file ready to play from the torrent. A torrent added a moment ago may not have its file list yet:
+     * wait for it (saying so on screen) rather than falling back to reading a file that is still empty.
+     */
+    private fun waitStream(hash: String, index: Int): StreamInfo? {
+        // Make sure it is running and not waiting in the queue. Ended in onDestroy.
+        if (playHash == null) { playHash = hash; Engine.playBegin(hash) }
+        var waited = 0
+        while (!isFinishing && !isDestroyed) {
+            Engine.stream(hash, index)?.let { openNote = null; return it }
+            openNote = "Getting the torrent's details…"
+            if (waited > 120_000) break
+            Thread.sleep(500); waited += 500
+        }
+        openNote = null
+        return null
+    }
     private var musicWasPlaying = false
 
     companion object {
@@ -262,7 +285,11 @@ class PlayerActivity : ComponentActivity() {
         // Asking the engine about the file, and the database for the place last reached, can both take a moment
         // when the phone is busy. Neither may hold up the screen, so they run on their own thread.
         Thread({
-            val stream = try { if (!isContent && hash != null && index >= 0 && !Engine.fileComplete(hash, index)) Engine.stream(hash, index) else null } catch (t: Throwable) { null }
+            // A video opened from the Video tab or another app may still be downloading. If it belongs to one of
+            // Swarm's torrents, read it through the torrent so it plays now rather than once it has finished.
+            var h = hash; var ix = index
+            if (!isContent && (h == null || ix < 0)) try { Engine.locate(file)?.let { h = it.first; ix = it.second } } catch (t: Throwable) { }
+            val stream = try { if (!isContent && h != null && ix >= 0 && !Engine.fileComplete(h!!, ix)) waitStream(h!!, ix) else null } catch (t: Throwable) { null }
             val subs = ArrayList<MediaItem.SubtitleConfiguration>()
             if (stream == null && !isContent) try {
                 val base = file.nameWithoutExtension
@@ -278,6 +305,7 @@ class PlayerActivity : ComponentActivity() {
                 if (isFinishing || isDestroyed || player !== p) return@post
                 if (stream != null) {
                     streaming = true; Engine.streaming.incrementAndGet()
+                    if (playHash == null) { playHash = stream.hash; Engine.playBegin(stream.hash) }
                     Toast.makeText(this, "Playing while it downloads. It may pause to wait for data.", Toast.LENGTH_LONG).show()
                     p.setMediaSource(ProgressiveMediaSource.Factory(DataSource.Factory { TorrentDataSource(stream) }).createMediaSource(MediaItem.fromUri(Uri.fromFile(file))))
                 } else {
@@ -326,6 +354,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacksAndMessages(null)
         if (showing == path) showing = null
         if (streaming) { streaming = false; Engine.streaming.decrementAndGet(); StreamStatus.clear() }
+        playHash?.let { Engine.playEnd(it) }; playHash = null
         player?.release(); player = null
         if (musicWasPlaying && Prefs.resumeMusic) Music.resume()
         super.onDestroy()

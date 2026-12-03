@@ -38,10 +38,10 @@ object Crawler {
     private val pool = ArrayDeque<UdpEndpoint>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    // Nodes asked recently. Kept a few times larger than the node list, so nobody is asked twice inside half an hour.
     private val asked = object : LinkedHashMap<String, Long>(1024, 0.75f, true) {
-        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > 6000
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > maxOf(6000, uk.jj.swarm.Dht.now.nodes * 4)
     }
-    private const val FETCHERS = 24
     @Volatile private var added = 0
     @Volatile private var failed = 0
 
@@ -66,8 +66,10 @@ object Crawler {
     @Synchronized private fun ended(mine: Job?) { if (job === mine) { job = null; running.value = false } }
 
     private fun enqueue(hash: String) {
-        synchronized(queue) { if (queue.size < 6000) queue.add(hash) }
+        synchronized(queue) { if (queue.size < queueMax()) queue.add(hash) }
     }
+
+    private fun queueMax() = maxOf(6000, uk.jj.swarm.Dht.now.perSecond * 250)
 
     private fun poll(): String? = synchronized(queue) { val it = queue.iterator(); if (it.hasNext()) { val h = it.next(); it.remove(); h } else null }
 
@@ -76,7 +78,8 @@ object Crawler {
         when (a) {
             is DhtSampleInfohashesAlert -> {
                 for (h in a.samples()) enqueue(h.toHex())
-                synchronized(pool) { for (n in a.nodes()) if (pool.size < 1500) pool.addLast(n.second) }
+                val cap = uk.jj.swarm.Dht.now.nodes
+                synchronized(pool) { for (n in a.nodes()) if (pool.size < cap) pool.addLast(n.second) }
             }
             is DhtAnnounceAlert -> enqueue(a.infoHash().toHex())
             is DhtGetPeersAlert -> enqueue(a.infoHash().toHex())
@@ -90,8 +93,22 @@ object Crawler {
      */
     fun allowed(): Int = when {
         Engine.streaming.get() > 0 -> 0
-        Engine.global.value.downloading > 0 -> 6
-        else -> FETCHERS
+        Engine.global.value.downloading > 0 -> minOf(6, uk.jj.swarm.Dht.now.fetchers)
+        else -> uk.jj.swarm.Dht.now.fetchers
+    }
+
+    /** How many nodes to ask for samples each second. Same rule as [allowed]: gentle while anything downloads. */
+    private fun perSecond(): Int = when {
+        Engine.streaming.get() > 0 -> 0
+        Engine.global.value.downloading > 0 -> minOf(6, uk.jj.swarm.Dht.now.perSecond)
+        else -> uk.jj.swarm.Dht.now.perSecond
+    }
+
+    /** Nodes the crawler knows of: its own list plus the engine's routing table. Shown on the DHT tab. */
+    fun knownNodes(): Long {
+        val since = System.currentTimeMillis() - 30 * 60_000L
+        val recent = synchronized(asked) { asked.values.count { it >= since } }
+        return synchronized(pool) { pool.size }.toLong() + recent + (try { Engine.sm.dhtNodes() } catch (t: Throwable) { 0 })
     }
 
     private fun canWork() = Engine.ready.value && Engine.blocked.value == null && Engine.networkAllowed() && Engine.sm.isDhtRunning
@@ -103,11 +120,11 @@ object Crawler {
             val db = Db.get(Engine.app)
             coroutineScope {
                 launch { sampler() }
-                repeat(FETCHERS) { n -> launch(Dispatchers.IO) { fetcher(db, n) } }
+                repeat(uk.jj.swarm.Dht.maxFetchers) { n -> launch(Dispatchers.IO) { fetcher(db, n) } }
                 launch(Dispatchers.IO) { scraper(db) }
                 launch(Dispatchers.IO) {
                     while (isActive) {
-                        stats.value = Stats(db.dhtCount(), added, synchronized(queue) { queue.size }, failed, try { Engine.sm.dhtNodes() } catch (t: Throwable) { 0 })
+                        stats.value = Stats(db.dhtCount(), added, synchronized(queue) { queue.size }, failed, knownNodes())
                         delay(2000)
                     }
                 }
@@ -125,20 +142,20 @@ object Crawler {
             val list = ArrayList<UdpEndpoint>()
             for (i in 0 until nodes.size) list.add(UdpEndpoint(nodes[i]))
             list.shuffle()
-            synchronized(pool) { for (e in list.take(160)) pool.addLast(e) }
+            synchronized(pool) { for (e in list.take(maxOf(160, uk.jj.swarm.Dht.now.perSecond * 4))) pool.addLast(e) }
         } catch (t: Throwable) { Log.w("Swarm", "dht refill", t) }
     }
 
     private suspend fun sampler() {
         while (currentCoroutineContext().isActive) {
-            val room = allowed()
+            val room = perSecond()
             if (!canWork() || room == 0) { delay(3000); continue }
             val qs = synchronized(queue) { queue.size }
-            if (qs < 1500) {
-                if (synchronized(pool) { pool.size } < 30) refill()
+            if (qs < queueMax() / 4) {
+                if (synchronized(pool) { pool.size } < maxOf(30, room * 2)) refill()
                 val now = System.currentTimeMillis()
                 var sent = 0; var looked = 0
-                while (sent < room && looked++ < 200) {
+                while (sent < room && looked++ < room * 8 + 100) {
                     val ep = synchronized(pool) { pool.removeFirstOrNull() } ?: break
                     // A node asks not to be sampled again for a while, so leave each one alone for half an hour.
                     val key = try { ep.toString() } catch (t: Throwable) { continue }
