@@ -1,9 +1,10 @@
-Swarm 1.5.2: downloads from LimeTorrents work again.
+Swarm 1.5.3: Delete now always removes everything, and tells you it has.
 
-- LimeTorrents results now download. That site only offers a .torrent file from a mirror that many networks block, so Download used to fail without saying much. Swarm now starts those as magnet links, with no file to fetch
-- The file list and peer counts now show for LimeTorrents results too
-- The Download button shows "Getting the link…" while it works, and "Added to Torrents" stays up longer with a View button that opens the torrent
-- If a source still gives no link, Swarm opens the result's page so you can tap its magnet link
-- The Torrents tab opens on All, so a torrent that finishes in seconds is still easy to find
+- Deleting a torrent straight after opening Swarm no longer leaves its files behind on your phone
+- A torrent that couldn't load still has all its files found and deleted
+- When a delete finishes, Swarm says what it deleted, or names any file it couldn't delete and how to remove it
+- If Swarm is closed part-way through a delete, the rest is deleted the next time it opens
+- The "Download complete" notification is cleared when you delete the torrent
+- Deleted torrents are wiped from Swarm's own records, not just marked as deleted
 
 Installs over the earlier version and keeps everything.
