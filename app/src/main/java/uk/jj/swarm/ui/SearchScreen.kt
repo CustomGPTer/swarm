@@ -299,6 +299,8 @@ fun RiskPill(level: Int) {
 /** Everything known about one search result, plus the file list fetched from the swarm. */
 @Composable
 fun ResultScreen(nav: NavHostController) {
+    val engineReady by Engine.ready.collectAsState()
+    val engineBlocked by Engine.blocked.collectAsState()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val h0 = Ui.hit
@@ -397,8 +399,8 @@ fun ResultScreen(nav: NavHostController) {
                 peekFailed -> Text("No peer answered in time, so the file list is not known. It will appear after you download.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
                 else -> Text(when {
                     magnet == null -> "This source only gives a .torrent file, so the file list shows once the download has started."
-                    !Engine.ready.value -> "The torrent engine is still starting. Go back and open this again in a moment to see the file list."
-                    Engine.blocked.value != null -> "The file list is fetched from other peers, which can't be reached right now: ${Engine.blocked.value!!.replaceFirstChar { it.lowercase() }}."
+                    !engineReady -> "The torrent engine is still starting. Go back and open this again in a moment to see the file list."
+                    engineBlocked != null -> "The file list is fetched from other peers, which can't be reached right now: ${engineBlocked!!.replaceFirstChar { it.lowercase() }}."
                     else -> "The file list is fetched from other peers, which needs a connection. Check you are online."
                 }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
             }
@@ -415,6 +417,7 @@ fun DhtScreen(nav: NavHostController, openMenu: () -> Unit) {
     val stats by Crawler.stats.collectAsState()
     val running by Crawler.running.collectAsState()
     val blocked by Engine.blocked.collectAsState()
+    val engineReady by Engine.ready.collectAsState()
     var text by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableIntStateOf(0) }
@@ -443,7 +446,7 @@ fun DhtScreen(nav: NavHostController, openMenu: () -> Unit) {
                         blocked != null -> "Crawler waiting: $blocked"
                         !Engine.networkAllowed() -> "Crawler waiting for an allowed connection"
                         running && Engine.streaming.get() > 0 -> "Crawler paused while a video is playing"
-                        running && !Engine.ready.value -> "Crawler starting…"
+                        running && !engineReady -> "Crawler starting…"
                         running -> "Crawling · ${"%,d".format(stats.nodes)} DHT nodes · ${stats.added} added this session · ${stats.queued} queued"
                         else -> "Crawler idle"
                     }
