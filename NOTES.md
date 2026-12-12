@@ -1,10 +1,9 @@
-Swarm 1.5.3: Delete now always removes everything, and tells you it has.
+Swarm 1.5.4: Save your search sources to a file and load them on a new install.
 
-- Deleting a torrent straight after opening Swarm no longer leaves its files behind on your phone
-- A torrent that couldn't load still has all its files found and deleted
-- When a delete finishes, Swarm says what it deleted, or names any file it couldn't delete and how to remove it
-- If Swarm is closed part-way through a delete, the rest is deleted the next time it opens
-- The "Download complete" notification is cleared when you delete the torrent
-- Deleted torrents are wiped from Swarm's own records, not just marked as deleted
+- Search sources has a new Back up your sources part: Save as CSV writes your own sources to a file, and Load a CSV adds them back on a new install or another phone
+- Sources you already have aren't added twice, and each keeps its on or off switch
+- The file opens in Excel or Google Sheets, and a list you make yourself loads too, even just one address per line
+- The same file works in Swarm Pro
+- Help explains how, under Search sources
 
 Installs over the earlier version and keeps everything.
