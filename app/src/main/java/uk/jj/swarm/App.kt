@@ -198,11 +198,15 @@ object Actions {
 
     // ---- export / import (torrent list, sources, feeds, watchlist, settings)
 
+    /** The settings put in a backup file. 1.5.5: what the VPN check noted about your own connection is left out. */
+    fun backupSettings(): Map<String, Any?> = Prefs.all().filterKeys { !it.startsWith("ipSeen_") }
+
     fun exportJson(ctx: Context): String {
         val db = Db.get(ctx)
         val o = JSONObject()
         o.put("app", "Swarm"); o.put("version", 1)
-        o.put("settings", JSONObject(Prefs.all()))
+        // 1.5.5: what the VPN check noted about your own connection never goes in a backup file.
+        o.put("settings", JSONObject(backupSettings()))
         o.put("torrents", JSONArray(Engine.registry().map { Engine.magnetOf(it.hash) }))
         o.put("sources", JSONArray(db.sources().map { JSONObject().put("type", it.type).put("name", it.name).put("url", it.url).put("apikey", it.apikey) }))
         o.put("feeds", JSONArray(db.feeds().map { JSONObject().put("name", it.name).put("url", it.url).put("filter", it.filter).put("auto", it.auto) }))
@@ -286,6 +290,9 @@ class WatchWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
         val db = Db.get(ctx)
+        // 1.5.5: saved searches and feeds wait for a VPN in Strict mode, like downloads.
+        try { uk.jj.swarm.engine.Net.init(ctx) } catch (e: Throwable) { }
+        if (uk.jj.swarm.engine.WebGate.reason() != null) return@withContext Result.success()
         try {
             for (w in db.watches()) {
                 val f = w.filter

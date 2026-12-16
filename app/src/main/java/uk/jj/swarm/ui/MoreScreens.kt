@@ -101,6 +101,7 @@ fun SourcesScreen(nav: NavHostController) {
                     Column(Modifier.weight(1f)) {
                         Text(r.name, fontSize = 16.sp)
                         Text((if (r.type == "torznab") "Torznab / Jackett · " else "Website · ") + r.url, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (uk.jj.swarm.engine.PlainHttp.risky(r.url)) Text("Not encrypted (http://): your Wi-Fi or internet provider can see what you search for through it. Remove it and add the https:// address if the site has one.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
                     Switch(r.enabled, { on -> scope.launch(Dispatchers.IO) { Db.get(ctx).setSourceEnabled(r.id, on); reload++ } })
                     IconButton(onClick = { scope.launch(Dispatchers.IO) { Db.get(ctx).deleteSource(r.id); reload++ } }) { Icon(Icons.Filled.Delete, "Remove") }
@@ -136,6 +137,9 @@ private fun AddSourceDialog(onClose: () -> Unit, onSaved: () -> Unit) {
     var key by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // 1.5.5: an http:// address outside the home network gets a warning first, with the https:// form offered if it works.
+    var plainWarned by remember { mutableStateOf<String?>(null) }
+    var httpsAlt by remember { mutableStateOf<String?>(null) }
 
     fun row(): SourceRow? {
         val u = url.trim()
@@ -157,10 +161,24 @@ private fun AddSourceDialog(onClose: () -> Unit, onSaved: () -> Unit) {
             OutlinedTextField(url, { url = it; status = "" }, label = { Text(if (type == "torznab") "Torznab address" else "Results page address") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             if (type == "torznab") OutlinedTextField(key, { key = it }, label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
             if (status.isNotBlank()) Text(status, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+            if (plainWarned == url.trim() && uk.jj.swarm.engine.PlainHttp.risky(url)) {
+                Text(uk.jj.swarm.engine.PlainHttp.WARNING + (if (httpsAlt != null) " This site works with https://." else " This site didn't answer on https://, so it may only have http://."),
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                if (httpsAlt != null) TextButton(onClick = { url = httpsAlt!!; httpsAlt = null; plainWarned = null }) { Text("Use https:// instead") }
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
         }
     }, confirmButton = {
-        TextButton(enabled = !busy, onClick = { val r = row() ?: return@TextButton; scope.launch(Dispatchers.IO) { Db.get(ctx).addSource(r.type, r.name, r.url, r.apikey); withContext(Dispatchers.Main) { onSaved() } } }) { Text("Save") }
+        val warned = plainWarned == url.trim() && uk.jj.swarm.engine.PlainHttp.risky(url)
+        TextButton(enabled = !busy, onClick = {
+            val r = row() ?: return@TextButton
+            if (uk.jj.swarm.engine.PlainHttp.risky(url) && plainWarned != url.trim()) {
+                val u = url.trim(); busy = true
+                scope.launch { httpsAlt = withContext(Dispatchers.IO) { uk.jj.swarm.engine.PlainHttp.httpsWorks(u) }; plainWarned = u; busy = false }
+                return@TextButton
+            }
+            scope.launch(Dispatchers.IO) { Db.get(ctx).addSource(r.type, r.name, r.url, r.apikey); withContext(Dispatchers.Main) { onSaved() } }
+        }) { Text(if (warned) "Keep http:// and save" else "Save") }
     }, dismissButton = {
         Row {
             TextButton(enabled = !busy, onClick = {
@@ -201,6 +219,7 @@ fun RssScreen(nav: NavHostController) {
                     Column(Modifier.weight(1f)) {
                         Text(r.name, fontSize = 16.sp)
                         Text(r.url, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (uk.jj.swarm.engine.PlainHttp.risky(r.url)) Text("Not encrypted (http://): your Wi-Fi or internet provider can see this feed. Use its https:// address if it has one.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                         Text((if (r.filter.isBlank()) "Everything" else "Filter: ${r.filter}") + " · " + (if (r.auto) "downloads automatically" else "notifies only") + " · checked " + (if (r.lastCheck > 0) Fmt.age(r.lastCheck) else "never"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     IconButton(onClick = { scope.launch(Dispatchers.IO) { Db.get(ctx).deleteFeed(r.id); reload++ } }) { Icon(Icons.Filled.Delete, "Remove") }
@@ -210,6 +229,8 @@ fun RssScreen(nav: NavHostController) {
     }
     if (add) {
         var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }; var filter by remember { mutableStateOf("") }; var auto by remember { mutableStateOf(false) }
+        var plainWarned by remember { mutableStateOf<String?>(null) }; var httpsAlt by remember { mutableStateOf<String?>(null) }; var busy by remember { mutableStateOf(false) }
+        val warned = plainWarned == url.trim() && uk.jj.swarm.engine.PlainHttp.risky(url)
         AlertDialog(onDismissRequest = { add = false }, title = { Text("Add a feed") }, text = {
             Column {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
@@ -218,8 +239,22 @@ fun RssScreen(nav: NavHostController) {
                 Text("Words that must all appear in the title. Put - in front of a word to exclude it. Empty means everything.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { Text("Download matches automatically", modifier = Modifier.weight(1f)); Switch(auto, { auto = it }) }
                 Text("Items already in the feed when you add it are skipped. Only new ones count.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (warned) {
+                    Text(uk.jj.swarm.engine.PlainHttp.WARNING + (if (httpsAlt != null) " This feed works with https://." else " This feed didn't answer on https://, so it may only have http://."),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                    if (httpsAlt != null) TextButton(onClick = { url = httpsAlt!!; httpsAlt = null; plainWarned = null }) { Text("Use https:// instead") }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             }
-        }, confirmButton = { TextButton(onClick = { if (url.trim().startsWith("http")) { scope.launch(Dispatchers.IO) { Db.get(ctx).addFeed(name.trim().ifBlank { "Feed" }, url.trim(), filter.trim(), auto); reload++ }; add = false } else Ui.say("The feed address must start with http") }) { Text("Save") } },
+        }, confirmButton = { TextButton(enabled = !busy, onClick = {
+            if (!url.trim().startsWith("http")) { Ui.say("The feed address must start with http:// or https://"); return@TextButton }
+            if (uk.jj.swarm.engine.PlainHttp.risky(url) && plainWarned != url.trim()) {
+                val u = url.trim(); busy = true
+                scope.launch { httpsAlt = withContext(Dispatchers.IO) { uk.jj.swarm.engine.PlainHttp.httpsWorks(u) }; plainWarned = u; busy = false }
+                return@TextButton
+            }
+            scope.launch(Dispatchers.IO) { Db.get(ctx).addFeed(name.trim().ifBlank { "Feed" }, url.trim(), filter.trim(), auto); reload++ }; add = false
+        }) { Text(if (warned) "Keep http:// and save" else "Save") } },
             dismissButton = { TextButton(onClick = { add = false }) { Text("Cancel") } })
     }
 }
@@ -348,7 +383,12 @@ fun AboutScreen(nav: NavHostController) {
                 Column { Text("Swarm", fontSize = 24.sp, fontWeight = FontWeight.Bold); Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · libtorrent $engine", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(uk.jj.swarm.TorusLinks.DEVELOPER, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             SectionTitle(Icons.Filled.Backup, "Backup")
-            ValueRow("Save a backup file", "", "Your torrent list, sources, feeds, watchlist and settings in one file") { export.launch("swarm-backup.json") }
+            var backupNote by remember { mutableStateOf(false) }
+            ValueRow("Save a backup file", "", "Your torrent list, sources, feeds, watchlist and settings in one file") { backupNote = true }
+            if (backupNote) AlertDialog(onDismissRequest = { backupNote = false }, title = { Text("Save a backup file") },
+                text = { Text("This file isn't encrypted. It lists your torrents, saved searches and feeds, and your search sources with their API keys. Keep it somewhere private, and delete it once you've restored it.") },
+                confirmButton = { TextButton(onClick = { backupNote = false; export.launch("swarm-backup.json") }) { Text("Save") } },
+                dismissButton = { TextButton(onClick = { backupNote = false }) { Text("Cancel") } })
             ValueRow("Restore from a backup file", "", "Adds everything in the file to this phone") { restore.launch(arrayOf("application/json", "*/*")) }
             SectionTitle(Icons.Filled.SystemUpdate, "Updates")
             ValueRow("Check for updates", when { checking -> "Checking…"; update != null -> "Update available"; else -> "" }, if (update != null) "Swarm ${update!!.first}. Tap to open its page on torusapps.com" else "Looks at the Swarm page on torusapps.com") {
@@ -399,6 +439,9 @@ fun BrowserScreen(nav: NavHostController) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go(address) }),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp))
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+        // 1.5.5: in Strict mode the browser waits for a VPN, like downloads.
+        val gate = remember { uk.jj.swarm.engine.WebGate.message("The browser is") }
+        if (gate != null) { Box(Modifier.weight(1f)) { EmptyState("The browser is off for now", gate) }; return@BackPage }
         AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { c ->
             WebView(c).apply {
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true

@@ -132,13 +132,17 @@ class PieceCache(val hash: String, private val numPieces: Int) {
 object Net {
     @Volatile var connected = false
     @Volatile var metered = false
+    /** A VPN that hides your address is on. 1.5.5: one that doesn't ([VpnCheck]) counts as no VPN. */
     @Volatile var vpn = false
+    /** 1.5.5: any VPN-type app is on, including ad blockers and firewalls that don't hide your address. */
+    @Volatile var vpnRaw = false
     private var cm: ConnectivityManager? = null
 
     fun init(ctx: Context) {
         if (cm != null) return
         val c = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         cm = c
+        VpnCheck.attach(ctx)
         refresh()
         try {
             c.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -149,14 +153,16 @@ object Net {
         } catch (e: Exception) { Log.w("Swarm", "net callback", e) }
     }
 
-    fun refresh() {
+    @Synchronized fun refresh() {
         val c = cm ?: return
         try {
             val n = c.activeNetwork
             val caps = if (n != null) c.getNetworkCapabilities(n) else null
             connected = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             metered = connected && c.isActiveNetworkMetered
-            vpn = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            vpnRaw = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            VpnCheck.seen(c, vpnRaw, n, connected)
+            vpn = vpnRaw && !VpnCheck.leaky
         } catch (e: Exception) { Log.w("Swarm", "net refresh", e) }
     }
 }
@@ -265,9 +271,11 @@ object Engine {
         sp.setString(settings_pack.string_types.user_agent.swigValue(), "Swarm/" + uk.jj.swarm.BuildConfig.VERSION_NAME)
         sp.listenInterfaces(if (port in 1024..65535) "0.0.0.0:$port,[::]:$port" else "0.0.0.0:0,[::]:0")
         sp.setEnableDht(true)
-        sp.setEnableLsd(true)
-        sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), true)
-        sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), true)
+        // 1.5.5: local discovery told everyone on the same Wi-Fi which torrents were running, and UPnP / NAT-PMP asked
+        // the router to open a port on your real address, even with a VPN on. All three are off.
+        sp.setEnableLsd(false)
+        sp.setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
+        sp.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
         sp.downloadRateLimit(Prefs.dlLimitKb * 1024)
         sp.uploadRateLimit(Prefs.ulLimitKb * 1024)
         val lim = Prefs.activeLimit

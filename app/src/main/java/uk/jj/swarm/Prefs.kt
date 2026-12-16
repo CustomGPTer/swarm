@@ -63,6 +63,8 @@ object Prefs {
     /** Stop seeding a finished torrent after this many hours of seeding. 0 is no time limit (the default). */
     val seedHours get() = getI("seedHours", 0)
     val vpnMode get() = getI("vpnMode", 1)         // 0 nothing, 1 warn, 2 block
+    /** 1.5.5: the notice before a torrent's details are fetched without a VPN was hidden with "Don't show this again". */
+    val peekNoticeOff get() = getB("peekNoticeOff", false)
     val safety get() = getB("safety", true)
     val adultFilter get() = getB("adultFilter", true)
 

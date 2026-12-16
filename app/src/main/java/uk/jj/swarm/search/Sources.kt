@@ -23,7 +23,9 @@ import java.util.concurrent.TimeUnit
 
 object Http {
     const val UA = "Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-    val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
+    /** 1.5.5: every search, feed and .torrent fetch is refused in Strict mode with no VPN (see WebGate). */
+    val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(uk.jj.swarm.engine.WebGate.interceptor)
+        .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(40, TimeUnit.SECONDS).build()
     private val noRedirect: OkHttpClient = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     data class Resp(val code: Int, val body: String?, val url: String)

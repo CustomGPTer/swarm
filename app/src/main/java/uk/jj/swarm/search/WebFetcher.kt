@@ -18,6 +18,7 @@ object WebFetcher {
     @SuppressLint("SetJavaScriptEnabled")
     fun html(ctx: Context, url: String, timeoutSec: Long = 25, ready: ((String) -> Boolean)? = null): String? {
         if (Looper.myLooper() == Looper.getMainLooper()) return null
+        if (uk.jj.swarm.engine.WebGate.reason() != null) return null   // 1.5.5: Strict mode with no VPN
         val main = Handler(Looper.getMainLooper())
         val latch = CountDownLatch(1)
         var result: String? = null
