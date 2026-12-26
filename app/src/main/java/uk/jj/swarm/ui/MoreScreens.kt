@@ -425,6 +425,7 @@ fun BrowserScreen(nav: NavHostController) {
     var address by remember { mutableStateOf((Ui.browserUrl ?: Prefs.getS("browserHome", "https://archive.org")).also { Ui.browserUrl = null }) }
     var web by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var crashed by remember { mutableStateOf(false) }
     fun go(input: String) {
         val t = input.trim(); if (t.isEmpty()) return
         val u = if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else if (t.contains('.') && !t.contains(' ')) "https://$t" else "https://duckduckgo.com/?q=" + Uri.encode(t)
@@ -442,6 +443,7 @@ fun BrowserScreen(nav: NavHostController) {
         // 1.5.5: in Strict mode the browser waits for a VPN, like downloads.
         val gate = remember { uk.jj.swarm.engine.WebGate.message("The browser is") }
         if (gate != null) { Box(Modifier.weight(1f)) { EmptyState("The browser is off for now", gate) }; return@BackPage }
+        if (crashed) { Box(Modifier.weight(1f)) { EmptyState("This page stopped working", "Swarm and your downloads are fine. Go back and open the page again.") }; return@BackPage }
         AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { c ->
             WebView(c).apply {
                 settings.javaScriptEnabled = true; settings.domStorageEnabled = true
@@ -454,6 +456,8 @@ fun BrowserScreen(nav: NavHostController) {
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = capture(request.url.toString())
                     override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) { loading = true; if (url != null) address = url }
                     override fun onPageFinished(view: WebView?, url: String?) { loading = false }
+                    // Without this, Android closes the whole app when a page runs out of memory or crashes.
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { loading = false; crashed = true; return true }
                 }
                 setDownloadListener { url, _, _, mime, _ -> if (mime == "application/x-bittorrent" || url.substringBefore('?').endsWith(".torrent", true)) scope.launch { Ui.say(Actions.addAny(ctx, url, "Browser")) } else Ui.say("Swarm's browser only picks up torrent links") }
                 loadUrl(address)

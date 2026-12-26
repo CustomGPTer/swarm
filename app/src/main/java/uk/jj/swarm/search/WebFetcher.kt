@@ -43,6 +43,8 @@ object WebFetcher {
                     } catch (e: Exception) { latch.countDown() }
                 }
                 w.webViewClient = object : WebViewClient() {
+                    // Without this, Android closes the whole app when a page runs out of memory or crashes.
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean { main.removeCallbacks(grab); latch.countDown(); return true }
                     override fun onPageFinished(view: WebView?, u: String?) { main.removeCallbacks(grab); main.postDelayed(grab, 1500) }
                 }
                 w.loadUrl(url)
