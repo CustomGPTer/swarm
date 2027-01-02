@@ -1,6 +1,7 @@
-## Swarm 1.5.6
+## Swarm 1.5.7
 
-- The screen can go off as usual once a video is paused. It used to stay on for as long as the player was open
-- A web page that crashes in the browser or during a search no longer closes Swarm
+- A damaged MP4 no longer loads forever. It plays if only its tags are damaged, and otherwise the player says the file looks damaged
+- The player now says when it can't show a video's picture, instead of playing the sound over a black screen. You can open the video in another app, or carry on with just the sound
+- Some MP4s saved from a web stream stopped with an "ArrayIndexOutOfBoundsException" message. They play now
 
 Installs over the earlier version and keeps everything.
